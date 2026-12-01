@@ -247,8 +247,8 @@ function inbound_unread_count(array $user): int {
 
 function mark_comm_read(int $messageId, int $userId): void {
     try {
-        db()->prepare("INSERT OR IGNORE INTO comm_reads (message_id,user_id,read_at) VALUES (?,?,?)")
-            ->execute([$messageId, $userId, date('c')]);
+        db()->prepare("INSERT IGNORE INTO comm_reads (message_id,user_id,read_at) VALUES (?,?,?)")
+            ->execute([$messageId, $userId, date('Y-m-d H:i:s')]);
     } catch (\Throwable $e) { /* never block reading a message */ }
 }
 

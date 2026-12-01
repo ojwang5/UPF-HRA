@@ -12,10 +12,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     $rep=$pdo->query("SELECT * FROM reports WHERE id=$rid")->fetch();
     if ($rep && in_array($rep['status'],['pending_superadmin','pending_commander'],true)) {
         if ($action==='approve') {
-            $pdo->prepare("UPDATE reports SET status='approved',reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")->execute([$user['id'],date('c'),$notes,$rid]);
+            $pdo->prepare("UPDATE reports SET status='approved',reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")->execute([$user['id'],date('Y-m-d H:i:s'),$notes,$rid]);
             flash('msg','Report approved.');
         } elseif ($action==='reject') {
-            $pdo->prepare("UPDATE reports SET status='rejected',reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")->execute([$user['id'],date('c'),$notes,$rid]);
+            $pdo->prepare("UPDATE reports SET status='rejected',reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")->execute([$user['id'],date('Y-m-d H:i:s'),$notes,$rid]);
             flash('msg','Report rejected.');
         }
     }

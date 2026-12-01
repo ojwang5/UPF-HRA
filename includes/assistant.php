@@ -57,8 +57,8 @@ function assistant_redact(string $text): string {
 
 /** Stores one message in the conversation. */
 function assistant_store_message(int $userId, string $role, string $content, ?string $model = null): int {
-    $st = db()->prepare("INSERT INTO assistant_messages (user_id, role, content, model, created_at)
-                         VALUES (?,?,?,?,datetime('now','localtime'))");
+    $st = db()->prepare("INSERT INTO assistant_messages (user_id, `role`, content, model, created_at)
+                         VALUES (?,?,?,?,NOW())");
     $st->execute([$userId, $role, $content, $model]);
     return (int)db()->lastInsertId();
 }
@@ -68,9 +68,10 @@ function assistant_store_message(int $userId, string $role, string $content, ?st
  * @return array<int,array{role:string,content:string,model:?string,created_at:string}>
  */
 function assistant_history(int $userId, int $limit = 50): array {
+    $limit = max(1, (int)$limit);
     $st = db()->prepare("SELECT role, content, model, created_at FROM assistant_messages
-                         WHERE user_id=? ORDER BY id DESC LIMIT ?");
-    $st->execute([$userId, max(1, $limit)]);
+                         WHERE user_id=? ORDER BY id DESC LIMIT $limit");
+    $st->execute([$userId]);
     $rows = array_reverse($st->fetchAll());
     return $rows;
 }
@@ -83,9 +84,9 @@ function assistant_clear(int $userId): void {
 /** True when the user is still within the question rate limit. */
 function assistant_rate_ok(int $userId): bool {
     $st = db()->prepare("SELECT COUNT(*) FROM assistant_messages
-                         WHERE user_id=? AND role='user'
-                           AND created_at >= datetime('now','localtime',?)");
-    $st->execute([$userId, '-' . ASSISTANT_RATE_WINDOW_MINUTES . ' minutes']);
+                         WHERE user_id=? AND `role`='user'
+                           AND created_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)");
+    $st->execute([$userId, ASSISTANT_RATE_WINDOW_MINUTES]);
     return (int)$st->fetchColumn() < ASSISTANT_RATE_MAX;
 }
 

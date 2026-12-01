@@ -4,6 +4,8 @@ require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/notifications.php';
 require_once __DIR__ . '/../includes/mailer.php';
 $user = require_login();
+// Dedicated File Management accounts use the module dashboard, not the HRMS one.
+if (($user['role'] ?? '') === 'file_user') { header('Location: /file/index.php'); exit; }
 $page = 'dashboard';
 $page_title = 'Dashboard';
 $pdo = db();

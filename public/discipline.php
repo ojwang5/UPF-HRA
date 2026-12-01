@@ -33,11 +33,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $chk->execute(array_merge([$id], $scopeP));
         if ($chk->fetch()) {
             if ($action === 'close') {
-                $pdo->prepare("UPDATE discipline_cases SET status='closed', outcome=?, closed_at=datetime('now','localtime') WHERE id=?")
+                $pdo->prepare("UPDATE discipline_cases SET status='closed', outcome=?, closed_at=NOW() WHERE id=?")
                     ->execute([trim($_POST['outcome'] ?? '') ?: null, $id]);
                 flash('msg', 'Case closed.');
             } else {
-                $pdo->prepare("UPDATE discipline_cases SET status='reinstated', outcome=?, closed_at=datetime('now','localtime') WHERE id=?")
+                $pdo->prepare("UPDATE discipline_cases SET status='reinstated', outcome=?, closed_at=NOW() WHERE id=?")
                     ->execute([trim($_POST['outcome'] ?? '') ?: 'Reinstated to duty', $id]);
                 flash('msg', 'Officer reinstated.');
             }

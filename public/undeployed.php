@@ -19,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($emp->fetch() && valid_date($_POST['start_date'] ?? '')) {
             $endDate = ($_POST['end_date'] ?? '') !== '' ? $_POST['end_date'] : null;
             // Close any previous open record for this employee
-            $pdo->prepare("UPDATE undeployments SET status='redeployed', redeployed_at=datetime('now','localtime')
+            $pdo->prepare("UPDATE undeployments SET status='redeployed', redeployed_at=NOW()
                            WHERE employee_id=? AND status='active'")->execute([$eid]);
             $pdo->prepare("INSERT INTO undeployments (employee_id,reason,start_date,end_date,status,notes,created_by)
                            VALUES (?,?,?,?,'active',?,?)")
@@ -33,7 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                               WHERE u.id=? AND u.status='active' AND $scopeW");
         $chk->execute(array_merge([$id], $scopeP));
         if ($chk->fetch()) {
-            $pdo->prepare("UPDATE undeployments SET status='redeployed', end_date=COALESCE(end_date, ?), redeployed_at=datetime('now','localtime') WHERE id=?")
+            $pdo->prepare("UPDATE undeployments SET status='redeployed', end_date=COALESCE(end_date, ?), redeployed_at=NOW() WHERE id=?")
                 ->execute([date('Y-m-d'), $id]);
             flash('msg', 'Officer marked as redeployed.');
         }

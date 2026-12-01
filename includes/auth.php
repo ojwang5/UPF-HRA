@@ -13,10 +13,12 @@ const ROLE_LABELS = [
     'post_commander'         => 'Post Commander',
     'signal_incharge'        => 'Signaler Incharge',
     'officer'                => 'Field Officer',
+    'file_user'              => 'File Management User',
 ];
 const ROLE_RANKS = [
     'superadmin' => 6, 'regional_commander' => 5, 'directorate_commander' => 5, 'division_commander' => 4,
     'station_commander' => 3, 'unit_commander' => 3, 'post_commander' => 2, 'signal_incharge' => 1, 'officer' => 1,
+    'file_user' => 0,
 ];
 
 function role_label(string $role): string { return ROLE_LABELS[$role] ?? ucfirst($role); }
@@ -84,10 +86,10 @@ function record_login_attempt(string $username, bool $success): void {
             $pdo->prepare("DELETE FROM login_attempts WHERE username = ?")->execute([$username]);
             return;
         }
-        $pdo->prepare("INSERT INTO login_attempts (username, ip_address, success, attempted_at) VALUES (?,?,0,datetime('now','localtime'))")
+        $pdo->prepare("INSERT INTO login_attempts (username, ip_address, success, attempted_at) VALUES (?,?,0,NOW())")
             ->execute([$username, $_SERVER['REMOTE_ADDR'] ?? null]);
         // Keep the table small — attempts only matter for a 20-minute window.
-        $pdo->exec("DELETE FROM login_attempts WHERE attempted_at < datetime('now','localtime','-1 day')");
+        $pdo->exec("DELETE FROM login_attempts WHERE attempted_at < DATE_SUB(NOW(), INTERVAL 1 DAY)");
     } catch (\Throwable $e) { /* never block login on audit failure */ }
 }
 

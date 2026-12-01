@@ -1,12 +1,33 @@
-# UPF Human Resource Management System — single-service deployment.
+# UPF Human Resource Management System — Apache + MariaDB deployment.
 #
 #   docker compose up -d --build      # build + start on http://localhost:8080
-#   docker compose logs -f web        # follow logs
+#   docker compose logs -f web        # follow web logs
+#   docker compose logs -f db         # follow database logs
 #   docker compose down               # stop (named volumes are kept)
 #
-# The SQLite database and uploaded photos persist in the named volumes below.
+# The MySQL database and uploaded photos persist in the named volumes below.
+# Credentials can be overridden with DB_NAME / DB_USER / DB_PASS / DB_ROOT_PASSWORD
+# in a .env file next to this compose file.
 
 services:
+  db:
+    image: mariadb:10.11
+    container_name: upf-hrm-db
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-change-me-root}
+      MARIADB_DATABASE: ${DB_NAME:-hras}
+      MARIADB_USER: ${DB_USER:-hras}
+      MARIADB_PASSWORD: ${DB_PASS:-hras_pass}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   web:
     build:
       context: .
@@ -16,15 +37,26 @@ services:
     ports:
       - "8080:80"
     environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: ${DB_NAME:-hras}
+      DB_USER: ${DB_USER:-hras}
+      DB_PASS: ${DB_PASS:-hras_pass}
+      DB_CHARSET: utf8mb4
       # Idle session timeout in seconds (application default: 600 = 10 min).
       UPF_SESSION_TIMEOUT: "600"
-      # Uncomment and set these to receive PHP fatal errors / Apache notices.
       # PHP memory and upload limits are configured in docker/php.ini.
+    depends_on:
+      db:
+        condition: service_healthy
     volumes:
+      # Optional: mount a legacy mdd.sqlite here, then run
+      #   docker compose exec web php tools/import_sqlite.php
       - upf_data:/var/www/html/data
       - upf_uploads:/var/www/html/public/uploads
     restart: unless-stopped
 
 volumes:
+  db_data:
   upf_data:
   upf_uploads:

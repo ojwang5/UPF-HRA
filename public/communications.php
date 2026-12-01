@@ -163,7 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute($empParams);
         $recipients = $stmt->fetchAll();
 
-        $pdo->prepare("INSERT INTO communications (subject,body,sender_id,recipient_type,recipient_id,recipient_label,channel,sent_at,status,total_recipients) VALUES (?,?,?,?,?,?,?,datetime('now'),?,?)")
+        $pdo->prepare("INSERT INTO communications (subject,body,sender_id,recipient_type,recipient_id,recipient_label,channel,sent_at,status,total_recipients) VALUES (?,?,?,?,?,?,?,NOW(),?,?)")
             ->execute([$subject, $body, $user['id'], $recipType, $recipId, $recipLabel, $channel, 'pending', count($recipients)]);
         $commId = (int)$pdo->lastInsertId();
 

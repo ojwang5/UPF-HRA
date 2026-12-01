@@ -17,7 +17,7 @@ function notify(string $title, string $message, string $audience, array $opts = 
         $opts['target_region_id'] ?? null,
         $opts['target_directorate_id'] ?? null,
         $opts['created_by'] ?? null,
-        date('c'),
+        date('Y-m-d H:i:s'),
     ]);
     return (int)db()->lastInsertId();
 }
@@ -71,8 +71,8 @@ function unread_notification_count(array $user): int {
 }
 
 function mark_notification_read(int $notificationId, int $userId): void {
-    db()->prepare("INSERT OR IGNORE INTO notification_reads (notification_id,user_id,read_at) VALUES (?,?,?)")
-       ->execute([$notificationId, $userId, date('c')]);
+    db()->prepare("INSERT IGNORE INTO notification_reads (notification_id,user_id,read_at) VALUES (?,?,?)")
+       ->execute([$notificationId, $userId, date('Y-m-d H:i:s')]);
 }
 
 function mark_all_read(array $user): void {
@@ -86,8 +86,9 @@ function delete_notification(int $notificationId, int $userId): void {
     // Remove read marker if exists
     $db->prepare("DELETE FROM notification_reads WHERE notification_id=? AND user_id=?")->execute([$notificationId, $userId]);
     // Mark as deleted for this user
-    $db->prepare("INSERT OR REPLACE INTO notification_deletions (notification_id,user_id,deleted_at) VALUES (?,?,?)")
-       ->execute([$notificationId, $userId, date('c')]);
+    $db->prepare("INSERT INTO notification_deletions (notification_id,user_id,deleted_at) VALUES (?,?,?)
+                  ON DUPLICATE KEY UPDATE deleted_at = VALUES(deleted_at)")
+       ->execute([$notificationId, $userId, date('Y-m-d H:i:s')]);
 }
 
 function delete_all_notifications(array $user): void {
@@ -95,8 +96,8 @@ function delete_all_notifications(array $user): void {
     $db = db();
     try {
         foreach (notifications_for($user, false, 1000) as $n) {
-            $db->prepare("INSERT OR IGNORE INTO notification_deletions (notification_id,user_id,deleted_at) VALUES (?,?,?)")
-               ->execute([(int)$n['id'], $uid, date('c')]);
+            $db->prepare("INSERT IGNORE INTO notification_deletions (notification_id,user_id,deleted_at) VALUES (?,?,?)")
+               ->execute([(int)$n['id'], $uid, date('Y-m-d H:i:s')]);
         }
     } catch (Exception $e) {
     }

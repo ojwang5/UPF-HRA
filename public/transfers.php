@@ -161,7 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($t) {
             $newStatus = $action === 'approve' ? 'approved' : 'rejected';
             $pdo->prepare("UPDATE transfers SET status=?, reviewed_by=?, reviewed_at=?, review_notes=? WHERE id=?")
-                ->execute([$newStatus, $user['id'], date('c'), trim($_POST['notes'] ?? '') ?: null, $id]);
+                ->execute([$newStatus, $user['id'], date('Y-m-d H:i:s'), trim($_POST['notes'] ?? '') ?: null, $id]);
             log_activity(ucfirst($action).'d transfer', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));
             $empLabel = transfer_emp_label($pdo, (int)$t['employee_id']);
             transfer_notify($pdo, $t, 'Transfer '.$newStatus.' — '.$empLabel,
@@ -187,7 +187,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $pdo->prepare("UPDATE employees SET unit=? WHERE id=?")->execute([$uname ?: 'General Duty', $t['employee_id']]);
                     }
                 }
-                $pdo->prepare("UPDATE transfers SET status='executed', executed_by=?, executed_at=datetime('now','localtime') WHERE id=?")
+                $pdo->prepare("UPDATE transfers SET status='executed', executed_by=?, executed_at=NOW() WHERE id=?")
                     ->execute([$user['id'], $id]);
                 $t = $pdo->query("SELECT * FROM transfers WHERE id=$id")->fetch();
                 log_activity('Executed transfer', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));
@@ -208,7 +208,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($id && $action === 'report') {
         $t = $pdo->query("SELECT * FROM transfers WHERE id=$id")->fetch();
         if ($t && $t['status'] === 'executed' && ($t['report_status'] ?? 'pending') === 'pending') {
-            $pdo->prepare("UPDATE transfers SET report_status='reported', reported_by=?, reported_at=datetime('now','localtime'), report_notes=? WHERE id=?")
+            $pdo->prepare("UPDATE transfers SET report_status='reported', reported_by=?, reported_at=NOW(), report_notes=? WHERE id=?")
                 ->execute([$user['id'], trim($_POST['notes'] ?? '') ?: null, $id]);
             $t = $pdo->query("SELECT * FROM transfers WHERE id=$id")->fetch();
             log_activity('Recorded transfer report', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));

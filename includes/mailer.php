@@ -7,7 +7,7 @@ function get_setting(string $key, string $default = ''): string {
     static $cache = null;
     if ($cache === null) {
         try {
-            $rows = db()->query("SELECT key, value FROM settings")->fetchAll();
+            $rows = db()->query("SELECT `key`, `value` FROM settings")->fetchAll();
             $cache = array_column($rows, 'value', 'key');
         } catch (\Throwable $e) { $cache = []; }
     }
@@ -15,7 +15,8 @@ function get_setting(string $key, string $default = ''): string {
 }
 
 function save_setting(string $key, string $value): void {
-    db()->prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")->execute([$key, $value]);
+    db()->prepare("INSERT INTO settings (`key`, `value`) VALUES (?, ?)
+                   ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)")->execute([$key, $value]);
 }
 
 function smtp_configured(): bool {

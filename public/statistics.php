@@ -143,7 +143,7 @@ $aggStmt = $pdo->prepare("SELECT {$def['group']} AS gid, {$def['name']} AS gname
                           FROM employees e {$def['joins']}
                           WHERE e.active=1 AND $scopeW
                           GROUP BY 1,2,3,4
-                          ORDER BY gname COLLATE NOCASE");
+                          ORDER BY gname");
 $aggStmt->execute($scopeP);
 $groups = [];
 foreach ($aggStmt->fetchAll() as $r) {

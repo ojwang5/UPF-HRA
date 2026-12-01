@@ -161,7 +161,7 @@ function rank_options(?PDO $pdo = null): array {
 function log_activity(string $action, string $entityType = '', string $entityLabel = '', int $entityId = 0, string $details = ''): void {
     try {
         $u = current_user();
-        db()->prepare("INSERT INTO activity_log (user_id,user_name,action,entity_type,entity_id,entity_label,details,ip_address,created_at) VALUES (?,?,?,?,?,?,?,?,datetime('now','localtime'))")
+        db()->prepare("INSERT INTO activity_log (user_id,user_name,action,entity_type,entity_id,entity_label,details,ip_address,created_at) VALUES (?,?,?,?,?,?,?,?,NOW())")
             ->execute([
                 $u ? (int)$u['id'] : null,
                 $u ? $u['full_name'] : 'System',
@@ -356,11 +356,11 @@ function report_scope_options(PDO $pdo, array $user): array {
 
     try {
         if ($role === 'superadmin') {
-            $out['region']      = $pdo->query("SELECT id,name FROM regions ORDER BY name COLLATE NOCASE")->fetchAll();
-            $out['division']    = $pdo->query("SELECT id,region_id AS parent_id,name FROM divisions ORDER BY name COLLATE NOCASE")->fetchAll();
-            $out['station']     = $pdo->query("SELECT s.id,s.division_id AS parent_id,s.name FROM stations s JOIN divisions d ON d.id=s.division_id ORDER BY s.name COLLATE NOCASE")->fetchAll();
-            $out['directorate'] = $pdo->query("SELECT id,name FROM directorates WHERE active=1 ORDER BY name COLLATE NOCASE")->fetchAll();
-            $out['unit']        = $pdo->query("SELECT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.active=1 ORDER BY u.name COLLATE NOCASE")->fetchAll();
+            $out['region']      = $pdo->query("SELECT id,name FROM regions ORDER BY name")->fetchAll();
+            $out['division']    = $pdo->query("SELECT id,region_id AS parent_id,name FROM divisions ORDER BY name")->fetchAll();
+            $out['station']     = $pdo->query("SELECT s.id,s.division_id AS parent_id,s.name FROM stations s JOIN divisions d ON d.id=s.division_id ORDER BY s.name")->fetchAll();
+            $out['directorate'] = $pdo->query("SELECT id,name FROM directorates WHERE active=1 ORDER BY name")->fetchAll();
+            $out['unit']        = $pdo->query("SELECT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.active=1 ORDER BY u.name")->fetchAll();
             return $cache[$cacheKey] = $out;
         }
 
@@ -379,16 +379,16 @@ function report_scope_options(PDO $pdo, array $user): array {
 
         if ($role === 'regional_commander' && $rid > 0) {
             $s = $pdo->prepare("SELECT id,name FROM regions WHERE id=?"); $s->execute([$rid]); $out['region'] = $s->fetchAll();
-            $s = $pdo->prepare("SELECT id,region_id AS parent_id,name FROM divisions WHERE region_id=? ORDER BY name COLLATE NOCASE"); $s->execute([$rid]); $out['division'] = $s->fetchAll();
-            $s = $pdo->prepare("SELECT s.id,s.division_id AS parent_id,s.name FROM stations s JOIN divisions d ON d.id=s.division_id WHERE d.region_id=? ORDER BY s.name COLLATE NOCASE"); $s->execute([$rid]); $out['station'] = $s->fetchAll();
+            $s = $pdo->prepare("SELECT id,region_id AS parent_id,name FROM divisions WHERE region_id=? ORDER BY name"); $s->execute([$rid]); $out['division'] = $s->fetchAll();
+            $s = $pdo->prepare("SELECT s.id,s.division_id AS parent_id,s.name FROM stations s JOIN divisions d ON d.id=s.division_id WHERE d.region_id=? ORDER BY s.name"); $s->execute([$rid]); $out['station'] = $s->fetchAll();
         } elseif ($role === 'division_commander' && $did > 0) {
             $s = $pdo->prepare("SELECT id,region_id AS parent_id,name FROM divisions WHERE id=?"); $s->execute([$did]); $out['division'] = $s->fetchAll();
-            $s = $pdo->prepare("SELECT id,division_id AS parent_id,name FROM stations WHERE division_id=? ORDER BY name COLLATE NOCASE"); $s->execute([$did]); $out['station'] = $s->fetchAll();
+            $s = $pdo->prepare("SELECT id,division_id AS parent_id,name FROM stations WHERE division_id=? ORDER BY name"); $s->execute([$did]); $out['station'] = $s->fetchAll();
         } elseif ($role === 'station_commander' && $sid > 0) {
             $s = $pdo->prepare("SELECT id,division_id AS parent_id,name FROM stations WHERE id=?"); $s->execute([$sid]); $out['station'] = $s->fetchAll();
         } elseif ($role === 'directorate_commander' && $dirId > 0) {
             $s = $pdo->prepare("SELECT id,name FROM directorates WHERE id=?"); $s->execute([$dirId]); $out['directorate'] = $s->fetchAll();
-            $s = $pdo->prepare("SELECT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.directorate_id=? AND u.active=1 ORDER BY u.name COLLATE NOCASE"); $s->execute([$dirId]); $out['unit'] = $s->fetchAll();
+            $s = $pdo->prepare("SELECT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.directorate_id=? AND u.active=1 ORDER BY u.name"); $s->execute([$dirId]); $out['unit'] = $s->fetchAll();
         } elseif ($role === 'unit_commander' && $untId > 0) {
             $s = $pdo->prepare("SELECT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.id=?"); $s->execute([$untId]); $out['unit'] = $s->fetchAll();
         }
@@ -397,9 +397,9 @@ function report_scope_options(PDO $pdo, array $user): array {
         // normal scope (e.g. a region commander can report on a directorate
         // operating within their region).
         [$scopeW, $scopeP] = scope_where($user, 'e');
-        $dirStmt = $pdo->prepare("SELECT DISTINCT d.id,d.name FROM employees e JOIN directorates d ON d.name=e.directorate WHERE e.active=1 AND $scopeW ORDER BY d.name COLLATE NOCASE");
+        $dirStmt = $pdo->prepare("SELECT DISTINCT d.id,d.name FROM employees e JOIN directorates d ON d.name=e.directorate WHERE e.active=1 AND $scopeW ORDER BY d.name");
         $dirStmt->execute($scopeP);
-        $unitStmt = $pdo->prepare("SELECT DISTINCT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM employees e JOIN directorates d ON d.name=e.directorate JOIN units u ON u.directorate_id=d.id AND u.name=e.unit WHERE e.active=1 AND $scopeW ORDER BY u.name COLLATE NOCASE");
+        $unitStmt = $pdo->prepare("SELECT DISTINCT u.id,u.directorate_id AS parent_id,u.name,d.name AS directorate_name FROM employees e JOIN directorates d ON d.name=e.directorate JOIN units u ON u.directorate_id=d.id AND u.name=e.unit WHERE e.active=1 AND $scopeW ORDER BY u.name");
         $unitStmt->execute($scopeP);
 
         $merge = function(array $rows, string $level) use (&$out): void {
@@ -663,9 +663,9 @@ function run_auto_status(PDO $pdo, string $date, array $user): int {
         $existing[(int)$r['employee_id']] = $r;
     }
 
-    $upsert = $pdo->prepare("INSERT INTO daily_status (employee_id,date,status,auto_status,recorded_by)
+    $upsert = $pdo->prepare("INSERT INTO daily_status (employee_id,`date`,status,auto_status,recorded_by)
                              VALUES (:eid,:d,:st,1,NULL)
-                             ON CONFLICT(employee_id,date) DO UPDATE SET status=excluded.status, auto_status=1");
+                             ON DUPLICATE KEY UPDATE status=VALUES(status), auto_status=1");
     $clear  = $pdo->prepare("DELETE FROM daily_status WHERE employee_id=? AND date=? AND auto_status=1");
     $n = 0;
     foreach ($derived as $eid => $st) {
@@ -778,7 +778,7 @@ function find_conflicting_leave(PDO $pdo, int $employeeId, string $start, string
 function leave_types_list(?PDO $pdo = null, bool $activeOnly = true): array {
     $pdo = $pdo ?: db();
     try {
-        $sql = "SELECT * FROM leave_types" . ($activeOnly ? " WHERE active = 1" : "") . " ORDER BY name COLLATE NOCASE";
+        $sql = "SELECT * FROM leave_types" . ($activeOnly ? " WHERE active = 1" : "") . " ORDER BY name";
         return $pdo->query($sql)->fetchAll();
     } catch (\Throwable $e) {
         return [];

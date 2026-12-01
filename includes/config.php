@@ -7,7 +7,28 @@ define('APP_NAME', 'HUMAN RESOURCE ADMINISTRATION SYSTEM');
 define('APP_ORG', 'UGANDA POLICE FORCE');
 define('APP_MOTTO', 'PROTECT & SERVE');
 define('BASE_PATH', dirname(__DIR__));
-define('DB_PATH', BASE_PATH . '/data/mdd.sqlite');
+
+/* ═══ Database (MySQL / MariaDB — XAMPP) ═════════════════════════════════
+ * Defaults match a standard XAMPP install: database "hras", user "root",
+ * no password, on 127.0.0.1:3306. Override without editing this file by
+ * copying includes/config.local.php.example to includes/config.local.php
+ * (git-ignored) or by setting the DB_* environment variables in Apache
+ * (SetEnv DB_PASS "..." in httpd-vhosts.conf).
+ */
+if (is_file(__DIR__ . '/config.local.php')) {
+    require_once __DIR__ . '/config.local.php';
+}
+if (!defined('DB_HOST')) define('DB_HOST', (string)(getenv('DB_HOST') ?: '127.0.0.1'));
+if (!defined('DB_PORT')) define('DB_PORT', (string)(getenv('DB_PORT') ?: '3306'));
+if (!defined('DB_NAME')) define('DB_NAME', (string)(getenv('DB_NAME') ?: 'hras'));
+if (!defined('DB_USER')) define('DB_USER', (string)(getenv('DB_USER') ?: 'root'));
+if (!defined('DB_PASS')) define('DB_PASS', (string)(getenv('DB_PASS') !== false ? getenv('DB_PASS') : ''));
+if (!defined('DB_CHARSET')) define('DB_CHARSET', (string)(getenv('DB_CHARSET') ?: 'utf8mb4'));
+
+define('DB_DSN', sprintf(
+    'mysql:host=%s;port=%s;dbname=%s;charset=%s',
+    DB_HOST, DB_PORT, DB_NAME, DB_CHARSET
+));
 
 /**
  * Public URL for a local asset with a filemtime cache-buster, so browsers can

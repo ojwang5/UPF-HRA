@@ -32,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('err', 'Enter a valid phone number. Ugandan numbers can be entered as 07XXXXXXXX or +2567XXXXXXXX.');
     } else {
         $update = $pdo->prepare("UPDATE employees AS e SET phone = ?
-                                 WHERE e.id = ? AND $scopeW AND e.phone IS ?");
+                                 WHERE e.id = ? AND $scopeW AND e.phone <=> ?");
         $update->execute(array_merge([$normalized, $employeeId], $scopeP, [$employee['phone']]));
         if ($update->rowCount() !== 1) {
             flash('err', 'Phone number was not updated. Reload the page and try again.');

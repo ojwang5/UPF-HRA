@@ -4,20 +4,37 @@ require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/communications.php';
 require_once __DIR__ . '/nav.php';
+require_once __DIR__ . '/file/auth.php';
 $user = current_user();
 $page = $page ?? '';
 $page_title = $page_title ?? '';
 $page_css = $page_css ?? '';
 $page_style = $page_style ?? '';
 $role = $user['role'] ?? '';
+$displayRole = !empty($fm_mode['role_label']) ? (string)$fm_mode['role_label'] : role_label($role);
 
 $all_nav = all_nav();
+$fm_mode = $fm_mode ?? null;
+$body_class = $body_class ?? '';
 
-$nav_items = [];
-if ($user) {
+/* File Management pages pass their own RBAC-filtered sections so the module
+   inherits the HRAS shell without exposing HRMS navigation. */
+$nav_sections = $nav_sections ?? [];
+if (!$nav_sections && $user) {
+    $nav_items = [];
     foreach (nav_for_user($user) as $k => $n) {
         $nav_items[] = $n;
     }
+    if (fm_can_access_portal($user)) {
+        $nav_items[] = [
+            'key' => 'file_mode',
+            'label' => 'File Mgmt',
+            'href' => fm_is_superadmin($user) ? '/file/verify.php' : '/file/index.php',
+            'title' => 'Open the secure File Management module',
+            'icon' => '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 13h6M9 17h4"/></svg>',
+        ];
+    }
+    $nav_sections = [['section' => 'Menu', 'items' => $nav_items]];
 }
 $unreadCount = $user ? unread_notification_count($user) : 0;
 $unreadMessages = $user ? inbound_unread_count($user) : 0;
@@ -51,7 +68,7 @@ if ($page_css_url !== '' && str_starts_with($page_css_url, '/')) {
   })();
 </script>
 </head>
-<body>
+<body<?= $body_class !== '' ? ' class="' . e($body_class) . '"' : '' ?>>
 
 <script>
 /* CSRF: expose the session token and make sure every POST form carries it
@@ -85,6 +102,9 @@ document.addEventListener('DOMContentLoaded', function () {
       <div class="sys"><?= e(APP_NAME) ?></div>
       <div class="motto"><?= e(APP_MOTTO) ?></div>
     </div>
+    <?php if (!empty($fm_mode['badge'])): ?>
+      <span class="mode-badge<?= !empty($fm_mode['elevated']) ? ' active' : '' ?>"><?= e($fm_mode['badge']) ?></span>
+    <?php endif; ?>
     <?php if ($user): ?>
       <a href="/notifications.php" class="bell" title="Notifications">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -100,7 +120,7 @@ document.addEventListener('DOMContentLoaded', function () {
       </button>
       <a href="/profile.php" class="user-info" title="My Profile" style="text-decoration:none;color:inherit">
         <div class="name"><?= e($user['full_name']) ?></div>
-        <div class="meta"><?= e(role_label($role)) ?><?= ($sl=user_scope_label($user))!=='HQ' ? ' · '.e($sl) : '' ?></div>
+        <div class="meta"><?= e($displayRole) ?><?= ($sl=user_scope_label($user))!=='HQ' ? ' · '.e($sl) : '' ?></div>
       </a>
       <a class="btn btn-ghost btn-sm" href="/profile.php">Profile</a>
       <a class="btn btn-ghost btn-sm" href="/logout.php">Sign out</a>
@@ -127,23 +147,29 @@ document.addEventListener('DOMContentLoaded', function () {
       <img src="<?= e(asset_url('/assets/logo.jpg')) ?>" alt="" class="sb-drawer-logo">
       <div class="sb-drawer-id">
         <div class="n"><?= e($user['full_name']) ?></div>
-        <div class="m"><?= e(role_label($role)) ?><?= ($sl=user_scope_label($user))!=='HQ' ? ' · '.e($sl) : '' ?></div>
+        <div class="m"><?= e($displayRole) ?><?= ($sl=user_scope_label($user))!=='HQ' ? ' · '.e($sl) : '' ?></div>
       </div>
       <button class="sb-close-btn" type="button" onclick="closeDrawer()" title="Close menu" aria-label="Close menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
 
-    <div class="nav-label">Menu</div>
-    <?php foreach ($nav_items as $n): ?>
-      <a href="<?= $n['href'] ?>" class="<?= $page===$n['key']?'active':'' ?>"
-         title="<?= e($n['label']) ?>"<?= $page===$n['key'] ? ' aria-current="page"' : '' ?>>
+    <?php foreach ($nav_sections as $sec): ?>
+      <div class="nav-label"><?= e($sec['section']) ?></div>
+      <?php foreach ($sec['items'] as $n): ?>
+        <a href="<?= $n['href'] ?>" class="nav-entry<?= $page===$n['key']?' active':'' ?><?= $n['key']==='file_mode'?' nav-entry-file':'' ?>"
+           title="<?= e($n['title'] ?? $n['label']) ?>"<?= $page===$n['key'] ? ' aria-current="page"' : '' ?>>
         <?= $n['icon'] ?><span class="nav-label-text"><?= e($n['label']) ?></span>
         <?php if ($n['key']==='notifications' && $unreadCount>0): ?><span class="nav-badge"><?= $unreadCount ?></span><?php endif; ?>
       </a>
+      <?php endforeach; ?>
     <?php endforeach; ?>
 
-    <div class="sb-footer"><span class="nav-label-text"><?= e(role_label($role)) ?> · v2.0</span></div>
+    <?php if (!empty($fm_mode['sidebar_html'])): ?>
+      <div class="fm-mode-panel"><?= $fm_mode['sidebar_html'] ?></div>
+    <?php endif; ?>
+
+    <div class="sb-footer"><span class="nav-label-text"><?= e($displayRole) ?> · v2.0</span></div>
   </nav>
 
   <main class="content">

@@ -66,8 +66,8 @@ The **MDD Manager System** (Morning Duty Deployment Manager) is a web-based Huma
 │               TECHNOLOGY STACK                      │
 ├──────────────────────┬──────────────────────────────┤
 │  Runtime             │  PHP 8.2                     │
-│  Web Server          │  PHP Built-in Dev Server     │
-│  Database            │  SQLite 3 (via PDO)          │
+│  Web Server          │  Apache (XAMPP / Docker)     │
+│  Database            │  MySQL / MariaDB (via PDO)   │
 │  Frontend            │  HTML5, CSS3, Vanilla JS     │
 │  Styling             │  Custom CSS (no framework)   │
 │  Icons               │  Inline SVG                  │
@@ -75,7 +75,7 @@ The **MDD Manager System** (Morning Duty Deployment Manager) is a web-based Huma
 │  Email               │  Pure-PHP SMTP (no Composer) │
 │  SMS                 │  Infobip / Twilio / Yoola    │
 │  Package Manager     │  None (zero dependencies)    │
-│  Port                │  5000                        │
+│  Port                │  8080 (XAMPP / Docker)       │
 └──────────────────────┴──────────────────────────────┘
 ```
 
@@ -93,17 +93,17 @@ The **MDD Manager System** (Morning Duty Deployment Manager) is a web-based Huma
                                        │ HTTP/HTTPS
                                        ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                  PHP Built-in Web Server                     │
-│                    0.0.0.0:5000                              │
+│                    Apache (XAMPP / Docker)                   │
+│          DocumentRoot = /public  →  PHP 8.2 mod_php          │
 │                                                              │
-│   public/router.php  ──►  routes to .php files              │
+│   public/*.php      ──►  served directly by Apache           │
 │                                                              │
 │   ┌──────────────┐   ┌──────────────┐   ┌───────────────┐  │
-│   │   public/    │   │  includes/   │   │   data/       │  │
-│   │  (20 pages)  │◄──│  auth.php    │   │  mdd.sqlite   │  │
-│   │              │   │  db.php      │◄──│               │  │
+│   │   public/    │   │  includes/   │   │ MySQL/MariaDB │  │
+│   │  (20 pages)  │◄──│  auth.php    │   │   database    │  │
+│   │              │   │  db.php      │◄──│   "hras"      │  │
 │   │              │   │  helpers.php │   │               │  │
-│   │              │   │  header.php  │   └───────────────┘  │
+│   │              │   │  config.php  │   └───────────────┘  │
 │   │              │   │  footer.php  │                       │
 │   │              │   │  mailer.php  │                       │
 │   │              │   │  sms.php     │                       │
@@ -125,18 +125,19 @@ The **MDD Manager System** (Morning Duty Deployment Manager) is a web-based Huma
 Browser Request
       │
       ▼
-router.php
+Apache (DocumentRoot = public/)
       │
       ├─ Static file? ──► Serve directly (CSS, images)
       │
-      └─ PHP page? ──► require page.php
+      └─ PHP page? ──► execute page.php
                               │
                               ├─ require auth.php ──► session check
                               │        │
                               │        └─ Not logged in? ──► redirect /login.php
                               │
                               ├─ require helpers.php
-                              ├─ db() ──► PDO SQLite connection
+                              ├─ db() ──► PDO MySQL/MariaDB connection
+                              │           └─ init_schema() / migrate() / triggers
                               │
                               ├─ POST handler (form submissions)
                               │
@@ -286,7 +287,7 @@ Unit Cmd          → sees only their directorate + unit's personnel (any region
 
 ## 6. Database Schema
 
-The database file is stored at `data/mdd.sqlite`. Migration is handled automatically by `includes/db.php` using `PRAGMA user_version` (currently v21).
+The database lives in MySQL/MariaDB (default database `hras`). The final schema is declared once in `includes/db.php` and created automatically on first request; `schema_migrations` records the logical version (currently **23**). The legacy `data/mdd.sqlite` was converted to the importable MySQL dump `data/mdd.sql` via `php tools/export_sqlite_to_sql.php`. See `DATABASE_SCHEMA.md` and `XAMPP_SETUP.md`.
 
 ### Entity Relationship Diagram
 
@@ -932,7 +933,7 @@ Layer 4 — Action guard:    Can the user perform this action (e.g., only manage
 
 ### SQL Injection Prevention
 - All database queries use **PDO prepared statements** with bound parameters
-- No raw SQL interpolation of user input anywhere in the codebase
+- The only interpolated SQL values are validated integers (e.g. `LIMIT`); no raw user input is concatenated into queries
 
 ### XSS Prevention
 - All user-controlled output is passed through `e()` (`htmlspecialchars()` with `ENT_QUOTES`)
@@ -949,46 +950,39 @@ Layer 4 — Action guard:    Can the user perform this action (e.g., only manage
 ```
 workspace/
 ├── data/
-│   └── mdd.sqlite                  ← SQLite database file
+│   ├── mdd.sqlite                  ← Legacy SQLite source (one-time conversion only)
+│   └── mdd.sql                     ← MySQL dump for phpMyAdmin import
 │
 ├── includes/
 │   ├── auth.php                    ← Authentication, roles, scope helpers
-│   ├── db.php                      ← PDO connection + all DB migrations (v1–v8)
+│   ├── config.php                  ← DB_* / PDO DSN, sessions, CSRF
+│   ├── config.local.php.example    ← Template for local DB credentials
+│   ├── db.php                      ← PDO connection + final MySQL schema (v23)
 │   ├── footer.php                  ← Closing HTML tags, JS
 │   ├── header.php                  ← Navigation, topbar, session check
 │   ├── helpers.php                 ← UPF_RANKS, statuses, log_activity(), flash()
 │   ├── mailer.php                  ← Pure-PHP SMTP email sender
 │   └── sms.php                     ← SMS gateway stubs
 │
-├── public/
-│   ├── assets/
-│   │   ├── logo.jpg                ← UPF crest
-│   │   └── style.css               ← Main stylesheet
-│   │
-│   ├── router.php                  ← PHP built-in server request router
-│   │
-│   ├── login.php                   ← Login page
-│   ├── logout.php                  ← Session destruction + redirect
-│   ├── index.php                   ← Dashboard
-│   ├── employees.php               ← Personnel register
-│   ├── phone-validation.php        ← Personnel phone format validation
-│   ├── bulk-import.php             ← CSV bulk import
-│   ├── export.php                  ← Data export
-│   ├── export-personnel.php        ← Personnel list export
-│   ├── daily-status.php            ← MDD daily status recorder
-│   ├── status-details.php          ← Individual status detail view
-│   ├── reports.php                 ← Strength return reports
-│   ├── leave-requests.php          ← Leave management
-│   ├── history.php                 ← Historical parade records
-│   ├── users.php                   ← User account management
-│   ├── hierarchy.php               ← Organisational structure (superadmin)
-│   ├── structure-view.php          ← Directorate / unit detail view
-│   ├── notifications.php           ← System announcements
-│   ├── activity-log.php            ← Audit trail
-│   ├── communications.php          ← Email / SMS broadcast
-│   └── settings.php                ← System settings
+├── public/                         ← Apache DocumentRoot
+│   ├── assets/                     ← logo.jpg, style.css, …
+│   ├── uploads/                    ← Personnel photos + thumbnails
+│   ├── router.php                  ← Legacy PHP built-in server router
+│   ├── login.php, logout.php, index.php, employees.php, …
+│   ├── daily-status.php, reports.php, leave-requests.php, history.php, …
+│   ├── users.php, hierarchy.php, structure-view.php, notifications.php, …
+│   └── communications.php, courses.php, discipline.php, statistics.php, …
 │
-└── MDD_SYSTEM_DOCUMENTATION.md    ← This document
+├── tools/
+│   ├── export_sqlite_to_sql.php    ← Regenerates data/mdd.sql from SQLite
+│   └── import_sqlite.php           ← Alternative direct SQLite → MySQL importer
+│
+├── docker/                         ← Apache vhost, php.ini, entrypoint
+├── Dockerfile
+├── docker-compose.yml              ← Apache + MariaDB stack
+├── DATABASE_SCHEMA.md              ← MySQL schema reference
+├── XAMPP_SETUP.md                  ← XAMPP / Apache deployment guide
+└── SYSTEM_DOCUMENTATION.md         ← This document
 ```
 
 ---
@@ -1000,50 +994,76 @@ workspace/
 | Requirement | Minimum Version |
 |-------------|----------------|
 | PHP | 8.2+ |
-| SQLite | 3.x (bundled with PHP) |
-| PDO SQLite extension | Enabled |
+| MySQL / MariaDB | MySQL 5.7+ or MariaDB 10.2+ |
+| PDO MySQL extension | Enabled |
+| Apache | With `mod_php` / PHP-FPM (XAMPP or Docker) |
 | PHP Sessions | Enabled |
-| Write access | `data/` directory |
+| Write access | `public/uploads/` (photos/thumbs); `data/` only for legacy imports |
 
 ### Step 1 — Clone / Deploy
 
-```bash
-# Place codebase in your server directory
-cd /var/www/mdd-manager
-```
+Place the codebase in the Apache document root, e.g.
+`C:\xampp\htdocs\hras` on XAMPP. See **`XAMPP_SETUP.md`** for the full
+step-by-step guide.
 
-### Step 2 — Set Directory Permissions
+### Step 2 — Configure Apache and the Database
 
-```bash
-# The data/ directory must be writable by the web server
-chmod 755 data/
-chmod 664 data/mdd.sqlite   # (if pre-existing)
-```
+1. Set Apache's `DocumentRoot` to the project's `public/` directory.
+2. Start MySQL/MariaDB and create an empty database named `hras`
+   (`utf8mb4_unicode_ci`).
+3. Copy `includes/config.local.php.example` to
+   `includes/config.local.php` only if your credentials differ from the XAMPP
+   defaults (`root` / blank password on `127.0.0.1:3306`).
+4. Ensure `public/uploads/` and its `photos/` and `thumbs/` subdirectories are
+   writable by the web server.
 
 ### Step 3 — Start the Server
 
-```bash
-php -S 0.0.0.0:5000 -t public public/router.php
-```
+Start Apache (XAMPP control panel) or run `docker compose up -d --build`, then
+open the configured host, e.g. **http://localhost:8080/** (phpMyAdmin stays on
+port 80).
 
 ### Step 4 — First Run (Database Bootstrap)
 
 On the first request, `includes/db.php` automatically:
-1. Creates `data/mdd.sqlite`
-2. Runs all 8 migration steps (v1–v8)
-3. Seeds default directorates and units
+1. Creates all tables in the `hras` MySQL database (schema version **23**)
+2. Seeds regions, directorates, units and leave types
+3. Installs the daily-status intake guard trigger
 4. Creates the **Super Admin** demo account (`admin` / `admin123`)
 
 > **Security note:** Change the Super Admin password immediately after the first login.
 
-### Step 5 — Configure System Settings
+### Step 5 — Import Existing Data (optional)
+
+The legacy `data/mdd.sqlite` has been converted to `data/mdd.sql`. The dump
+creates and selects the `hras` database itself, so it can be imported directly
+in phpMyAdmin, or run:
+
+```bash
+mysql -u root < data/mdd.sql
+```
+
+To regenerate the dump from a changed SQLite file, enable `pdo_sqlite` and run:
+
+```bash
+php tools/export_sqlite_to_sql.php
+```
+
+The dump contains the schema, all legacy rows (dates/statuses normalised and
+NULL/blank course intakes set to `Legacy`), known orphans removed, schema
+version 23, and the intake triggers. It drops old triggers before loading data,
+so re-importing into an existing database is safe. The direct
+`tools/import_sqlite.php` importer remains available as an alternative. See
+`XAMPP_SETUP.md` for Windows/XAMPP specifics.
+
+### Step 6 — Configure System Settings
 
 Log in as Super Admin → **Settings** → configure:
 - SMTP credentials for email communications
 - SMS provider and API key
 - Organisation name
 
-### Step 6 — Build the Geographic Structure
+### Step 7 — Build the Geographic Structure
 
 Log in as Super Admin → **Structure** → **Geographic Hierarchy**:
 1. Add Regions
@@ -1051,11 +1071,11 @@ Log in as Super Admin → **Structure** → **Geographic Hierarchy**:
 3. Add Stations (under divisions)
 4. Add Posts (under stations)
 
-### Step 7 — Import Personnel
+### Step 8 — Import Personnel
 
 Use **Bulk Import** with a CSV file, or add personnel individually via the **Personnel** module.
 
-### Step 8 — Create User Accounts
+### Step 9 — Create User Accounts
 
 **Users** → **Add User** → assign roles and geographic scope.
 
@@ -1067,7 +1087,7 @@ The following demo accounts are seeded on first run:
 
 | Username | Password | Role | Scope |
 |----------|----------|------|-------|
-| `admin` | `Admin@123` | Super Admin | National (all) |
+| `admin` | `admin123` | Super Admin | National (all) |
 | `rcmd_kla` | `rcmd123` | Regional Commander | Kampala Region |
 | `dir_ops` | `dir123` | Directorate Commander | Operations Directorate |
 | `unit_gd` | `unit123` | Unit Commander | General Duty (Operations) |

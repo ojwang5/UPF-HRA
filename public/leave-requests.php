@@ -73,7 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $unitId = $e['unit'] ? (int)$pdo->query("SELECT id FROM units WHERE name=".$pdo->quote((string)$e['unit'])." LIMIT 1")->fetchColumn() : null;
                 $unitId = $unitId ?: null;
                 $pdo->prepare("INSERT INTO leave_requests (employee_id,post_id,station_id,division_id,region_id,directorate_id,unit_id,leave_type,start_date,end_date,destination,reason,status,submitted_by,submitted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-                    ->execute([$eid,$e['post_id'],$e['station_id'],$e['division_id'],$e['region_id'],$dirId,$unitId,$_POST['leave_type']??'Annual',$start,$end,trim($_POST['destination']??'')?:null,$_POST['reason']??'','pending',$user['id'],date('c')]);
+                    ->execute([$eid,$e['post_id'],$e['station_id'],$e['division_id'],$e['region_id'],$dirId,$unitId,$_POST['leave_type']??'Annual',$start,$end,trim($_POST['destination']??'')?:null,$_POST['reason']??'','pending',$user['id'],date('Y-m-d H:i:s')]);
                 notify_superadmins('Leave request submitted',
                     personnel_label($e).' ('.($_POST['leave_type']??'Annual').') — submitted by '.role_label($user['role']),
                     ['created_by'=>$user['id'],'kind'=>'leave']);
@@ -94,9 +94,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $clashKind = (($clash['status'] ?? '') === 'approved') ? 'approved leave' : 'another overlapping request';
                 flash('err', 'Cannot approve — this personnel already has '.$clashKind.' covering '.$clash['start_date'].' to '.$clash['end_date'].'. Resolve it before approving.');
             } else {
-                $pdo->prepare("UPDATE leave_requests SET status=?,reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")->execute([$newStatus,$user['id'],date('c'),$notes,$id]);
+                $pdo->prepare("UPDATE leave_requests SET status=?,reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")->execute([$newStatus,$user['id'],date('Y-m-d H:i:s'),$notes,$id]);
                 $pdo->prepare("INSERT INTO notifications (title,message,link,kind,audience,target_user_id,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)")
-                    ->execute(["Leave request $newStatus",personnel_label(['service_no'=>$req['service_no'],'rank'=>$req['rank'],'full_name'=>$req['emp_name']])." — $newStatus by ".$user['full_name'],'/leave-requests.php#lr-'.$id,'leave','user',(int)$req['submitted_by'],$user['id'],date('c')]);
+                    ->execute(["Leave request $newStatus",personnel_label(['service_no'=>$req['service_no'],'rank'=>$req['rank'],'full_name'=>$req['emp_name']])." — $newStatus by ".$user['full_name'],'/leave-requests.php#lr-'.$id,'leave','user',(int)$req['submitted_by'],$user['id'],date('Y-m-d H:i:s')]);
                 $sms = send_leave_status_sms($pdo, $id, $newStatus);
                 $flash = 'Decision recorded.';
                 if (!empty($sms['ok'])) {
@@ -160,7 +160,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('err', 'Cannot approve the extension — it would overlap another approved leave ('.$clash['start_date'].' to '.$clash['end_date'].').');
             } else {
                 $pdo->prepare("UPDATE leave_extensions SET status=?,reviewed_by=?,reviewed_at=?,review_notes=? WHERE id=?")
-                    ->execute([$newStatus,$user['id'],date('c'),$notes ?: null,$id]);
+                    ->execute([$newStatus,$user['id'],date('Y-m-d H:i:s'),$notes ?: null,$id]);
                 if ($newStatus==='approved') {
                     // Extend the underlying leave and restart the countdown notifications.
                     $pdo->prepare("UPDATE leave_requests SET end_date=?, expiry_notified=0 WHERE id=?")
@@ -169,7 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $label = personnel_label(['service_no'=>$x['service_no'],'rank'=>$x['rank'],'full_name'=>$x['emp_name']]);
                 if (!empty($x['submitted_by'])) {
                     $pdo->prepare("INSERT INTO notifications (title,message,link,kind,audience,target_user_id,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)")
-                        ->execute(["Leave extension $newStatus", $label." — extension to ".$x['new_end_date']." $newStatus by ".$user['full_name'],'/leave-requests.php#le-'.$id,'leave','user',(int)$x['submitted_by'],$user['id'],date('c')]);
+                        ->execute(["Leave extension $newStatus", $label." — extension to ".$x['new_end_date']." $newStatus by ".$user['full_name'],'/leave-requests.php#le-'.$id,'leave','user',(int)$x['submitted_by'],$user['id'],date('Y-m-d H:i:s')]);
                 }
                 notify_superadmins('Leave extension '.$newStatus, $label.' — '.$x['new_end_date'].' ('.$newStatus.')', ['created_by'=>$user['id'],'kind'=>'leave','link'=>'/leave-requests.php']);
                 $sms = send_leave_status_sms($pdo, (int)$x['leave_request_id'], $newStatus, 'extension', $id);

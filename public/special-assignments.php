@@ -35,12 +35,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $row = $chk->fetch();
 
         if ($action === 'end') {
-            $pdo->prepare("UPDATE special_assignments SET status='completed', ended_at=datetime('now','localtime'), end_remarks=? WHERE id=?")
+            $pdo->prepare("UPDATE special_assignments SET status='completed', ended_at=NOW(), end_remarks=? WHERE id=?")
                 ->execute([trim($_POST['remarks'] ?? '') ?: null, $id]);
             log_activity('Completed special assignment', 'special_assignment', '#'.$id);
             flash('msg', 'Assignment marked completed.');
         } elseif ($action === 'cancel') {
-            $pdo->prepare("UPDATE special_assignments SET status='cancelled', ended_at=datetime('now','localtime'), end_remarks=? WHERE id=?")
+            $pdo->prepare("UPDATE special_assignments SET status='cancelled', ended_at=NOW(), end_remarks=? WHERE id=?")
                 ->execute([trim($_POST['remarks'] ?? '') ?: null, $id]);
             log_activity('Cancelled special assignment', 'special_assignment', '#'.$id);
             flash('msg', 'Assignment cancelled.');

@@ -121,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $pdo->prepare("INSERT INTO reports (post_id,station_id,division_id,region_id,directorate_id,unit_id,scope_level,date,generated_by,generated_at,summary_json,status,current_level,revision)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)")
-            ->execute([$pId,$sId,$dId,$rId,$dirId,$untId,$scope,$date,$user['id'],date('c'),json_encode($rows),$status,$current]);
+            ->execute([$pId,$sId,$dId,$rId,$dirId,$untId,$scope,$date,$user['id'],date('Y-m-d H:i:s'),json_encode($rows),$status,$current]);
         $rid = (int)$pdo->lastInsertId();
         $pdo->prepare("INSERT INTO report_actions (report_id,action,from_level,to_level,user_id,notes) VALUES (?,?,?,?,?,?)")
             ->execute([$rid,'submit',$scope,$current,$user['id'],'Report generated']);
@@ -157,7 +157,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $revision = $resubmit ? ((int)$rep['revision'] + 1) : (int)$rep['revision'];
                     $pdo->prepare("UPDATE reports SET current_level=?, status='submitted', summary_json=?, revision=?, reviewed_by=?, reviewed_at=?, review_notes=? WHERE id=?")
-                        ->execute([$to, $summary, $revision, $user['id'], date('c'), $notes ?: null, $id]);
+                        ->execute([$to, $summary, $revision, $user['id'], date('Y-m-d H:i:s'), $notes ?: null, $id]);
                     $pdo->prepare("INSERT INTO report_actions (report_id,action,from_level,to_level,user_id,notes) VALUES (?,?,?,?,?,?)")
                         ->execute([$id, $resubmit ? 'resubmit' : 'forward', $from, $to, $user['id'], $notes ?: null]);
                     $reportArr = $rep; $reportArr['current_level'] = $to;
@@ -174,7 +174,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $from = $rep['current_level'];
                 $to   = $rep['scope_level'] ?? 'post';
                 $pdo->prepare("UPDATE reports SET current_level=?, status='reverted', reviewed_by=?, reviewed_at=?, review_notes=? WHERE id=?")
-                    ->execute([$to, $user['id'], date('c'), $notes ?: null, $id]);
+                    ->execute([$to, $user['id'], date('Y-m-d H:i:s'), $notes ?: null, $id]);
                 $pdo->prepare("INSERT INTO report_actions (report_id,action,from_level,to_level,user_id,notes) VALUES (?,?,?,?,?,?)")
                     ->execute([$id, 'revert', $from, $to, $user['id'], $notes ?: null]);
                 notify('Report returned for correction', report_unit_label($pdo, $rep).' — '.date('j F Y',strtotime($rep['date'])), 'user',
@@ -184,7 +184,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             elseif ($action === 'approve') {
                 $pdo->prepare("UPDATE reports SET status='approved', reviewed_by=?, reviewed_at=?, review_notes=?, current_level='hq' WHERE id=?")
-                    ->execute([$user['id'], date('c'), $notes ?: null, $id]);
+                    ->execute([$user['id'], date('Y-m-d H:i:s'), $notes ?: null, $id]);
                 $pdo->prepare("INSERT INTO report_actions (report_id,action,from_level,to_level,user_id,notes) VALUES (?,?,?,?,?,?)")
                     ->execute([$id, 'approve', $rep['current_level'], null, $user['id'], $notes ?: null]);
                 notify('Report approved', report_unit_label($pdo, $rep).' — '.date('j F Y',strtotime($rep['date'])).' approved.', 'user',

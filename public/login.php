@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/file/auth.php';
 $error = flash('err');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
@@ -8,13 +9,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($locked > 0) {
         $error = "Too many failed attempts. This account is locked. Please try again in {$locked} minute".($locked === 1 ? '' : 's').'.';
         try {
-            db()->prepare("INSERT INTO activity_log (user_name,action,entity_type,entity_label,details,ip_address,created_at) VALUES (?,?,?,?,?,?,datetime('now','localtime'))")
+            db()->prepare("INSERT INTO activity_log (user_name,action,entity_type,entity_label,details,ip_address,created_at) VALUES (?,?,?,?,?,?,NOW())")
                 ->execute([$username, 'Blocked Login', 'user', $username, 'Account locked (too many attempts)', $_SERVER['REMOTE_ADDR'] ?? null]);
         } catch (\Throwable $e) {}
     } elseif (login($username, $_POST['password'] ?? '')) {
         record_login_attempt($username, true);
         log_activity('Login', 'user', $username, 0, 'Successful login');
-        header('Location:/'); exit;
+        $landing = fm_landing_path(current_user() ?: []);
+        header('Location:' . $landing); exit;
     } else {
         record_login_attempt($username, false);
         $locked = login_lockout_minutes($username);
@@ -22,12 +24,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? "Too many failed attempts. This account is locked for {$locked} minute".($locked === 1 ? '' : 's').'.'
             : 'Invalid username or password.';
         try {
-            db()->prepare("INSERT INTO activity_log (user_name,action,entity_type,entity_label,details,ip_address,created_at) VALUES (?,?,?,?,?,?,datetime('now','localtime'))")
+            db()->prepare("INSERT INTO activity_log (user_name,action,entity_type,entity_label,details,ip_address,created_at) VALUES (?,?,?,?,?,?,NOW())")
                 ->execute([$username, 'Failed Login', 'user', $username, 'Invalid credentials', $_SERVER['REMOTE_ADDR'] ?? null]);
         } catch (\Throwable $e) {}
     }
 }
-if (current_user()) { header('Location:/'); exit; }
+if ($u = current_user()) { header('Location:' . fm_landing_path($u)); exit; }
 ?><!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

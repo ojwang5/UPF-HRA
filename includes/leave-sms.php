@@ -98,7 +98,7 @@ function send_leave_status_sms(PDO $pdo, int $leaveRequestId, string $status, st
     // Never resend a successful notification for the same decision.
     $already = $pdo->prepare("SELECT 1 FROM leave_sms_log
                               WHERE leave_request_id = ? AND status = ? AND event_type = ?
-                                AND event_id IS ? AND response = 'ok'
+                                AND event_id <=> ? AND response = 'ok'
                               LIMIT 1");
     $already->execute([$leaveRequestId, $status, $eventType, $eventId]);
     if (!$force && $already->fetchColumn()) {
@@ -136,7 +136,7 @@ function send_leave_status_sms(PDO $pdo, int $leaveRequestId, string $status, st
             $result['ok'] ? 'ok' : (string)($result['error'] ?? 'failed'),
             $result['provider_ref'] ?? null,
             $result['provider_status'] ?? null,
-            date('c'),
+            date('Y-m-d H:i:s'),
         ]);
     } catch (\Throwable $e) {
         // Logging must never stop a leave decision from being recorded.
@@ -175,7 +175,7 @@ function retry_undeliverable_leave_sms(PDO $pdo, int $limit = 10): array {
                              AND l.response LIKE 'undelivered:%'
                              AND (l.provider <> 'infobip' OR l.failure_code IN (9, 32))
                              AND l.retry_count < 1
-                             AND (l.last_retry_at IS NULL OR l.last_retry_at <= datetime('now','localtime','-30 minutes'))
+                             AND (l.last_retry_at IS NULL OR l.last_retry_at <= DATE_SUB(NOW(), INTERVAL 30 MINUTE))
                              AND (
                                  (l.event_type = 'leave' AND lr.status = l.status)
                                  OR (l.event_type = 'extension' AND le.status = l.status)
@@ -185,7 +185,7 @@ function retry_undeliverable_leave_sms(PDO $pdo, int $limit = 10): array {
                                  WHERE newer.leave_request_id = l.leave_request_id
                                    AND newer.status = l.status
                                    AND newer.event_type = l.event_type
-                                   AND newer.event_id IS l.event_id
+                                   AND newer.event_id <=> l.event_id
                                    AND newer.id > l.id
                                    AND newer.response = 'ok'
                              )
@@ -196,11 +196,11 @@ function retry_undeliverable_leave_sms(PDO $pdo, int $limit = 10): array {
 
     $upd = $pdo->prepare("UPDATE leave_sms_log
                           SET phone = ?, message = ?, response = ?, provider_ref = ?, provider_status = ?,
-                              sent_at = ?, retry_count = retry_count + 1, last_retry_at = datetime('now','localtime'),
+                              sent_at = ?, retry_count = retry_count + 1, last_retry_at = NOW(),
                               failure_code = NULL, failure_reason = NULL
                           WHERE id = ?");
     $mark = $pdo->prepare("UPDATE leave_sms_log
-                           SET last_retry_at = datetime('now','localtime'), failure_reason = ?
+                           SET last_retry_at = NOW(), failure_reason = ?
                            WHERE id = ?");
 
     foreach ($rows as $row) {
@@ -234,7 +234,7 @@ function retry_undeliverable_leave_sms(PDO $pdo, int $limit = 10): array {
             $response,
             $res['provider_ref'] ?? null,
             $res['provider_status'] ?? null,
-            date('c'),
+            date('Y-m-d H:i:s'),
             (int)$row['id'],
         ]);
 

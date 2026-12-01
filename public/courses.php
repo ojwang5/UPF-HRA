@@ -74,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $duration = leave_days_between($_POST['start_date'], $_POST['end_date']);
                 $pdo->prepare("INSERT INTO on_courses (employee_id,course_name,course_nature,school,place,intake,start_date,end_date,duration_days,sponsor,status,notes,created_by,completed_at)
-                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='completed' THEN datetime('now','localtime') ELSE NULL END)")
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='completed' THEN NOW() ELSE NULL END)")
                     ->execute([$eid, $rawCourse, $natureRaw,
                                trim($_POST['school'] ?? '') ?: null, trim($_POST['place'] ?? '') ?: null,
                                $rawIntake,
@@ -135,7 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $intakeChanged = trim((string)$courseRow['intake']) !== $intake;
                 $pdo->prepare("UPDATE on_courses
                                SET status=?, intake=?,
-                                   completed_at=CASE WHEN ?='completed' THEN COALESCE(completed_at, datetime('now','localtime')) ELSE NULL END
+                                   completed_at=CASE WHEN ?='completed' THEN COALESCE(completed_at, NOW()) ELSE NULL END
                                WHERE id=?")
                     ->execute([$newStatus, $intake, $newStatus, $id]);
                 log_activity('Updated course status', 'on_course', $courseRow['course_name'], $id,

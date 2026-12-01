@@ -2911,3 +2911,46 @@ gap:8px
   .confirm-dialog-foot{padding:14px 18px 18px}
   .confirm-dialog-foot .btn{flex:1}
 }
+
+/* File Management mode — shared HRAS shell accents */
+.mode-badge{
+  display:inline-flex;align-items:center;gap:7px;flex-shrink:0;
+  padding:5px 10px;border:1px solid rgba(212,160,23,.45);border-radius:999px;
+  background:rgba(212,160,23,.12);color:var(--gold-soft);
+  font-size:10px;font-weight:700;letter-spacing:.08em;white-space:nowrap
+}
+.mode-badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--gold)}
+.mode-badge.active{
+  background:rgba(22,163,74,.18);border-color:rgba(134,239,172,.45);color:#dcfce7
+}
+.mode-badge.active::before{background:#86efac;box-shadow:0 0 0 3px rgba(134,239,172,.15)}
+.sidebar a.nav-entry-file .ico{color:var(--gold-soft);opacity:1}
+.sidebar a.nav-entry-file{border-left-color:rgba(212,160,23,.35)}
+.fm-mode-panel{
+  margin:12px 14px 0;padding:12px;border-radius:8px;
+  border:1px solid rgba(212,160,23,.28);background:rgba(212,160,23,.08)
+}
+.fm-mode-title{
+  font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--gold-soft);
+  text-transform:uppercase;white-space:nowrap;overflow:hidden
+}
+.fm-mode-timer{margin-top:5px;font-size:10.5px;color:rgba(255,255,255,.7);white-space:nowrap}
+.fm-mode-return{
+  display:block;width:100%;margin-top:10px;padding:7px 8px;border-radius:6px;
+  border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);
+  color:#fff;font-size:11px;font-weight:600;letter-spacing:.02em;cursor:pointer;
+  white-space:nowrap
+}
+.fm-mode-return:hover{background:rgba(255,255,255,.16);text-decoration:none}
+.sidebar.collapsed .fm-mode-panel{
+  margin:10px 8px 0;padding:8px 4px;border-color:transparent;background:transparent;text-align:center
+}
+.sidebar.collapsed .fm-mode-title,
+.sidebar.collapsed .fm-mode-timer{display:none}
+.sidebar.collapsed .fm-mode-return{
+  width:36px;height:34px;margin:0 auto;padding:0;font-size:0;line-height:34px
+}
+.sidebar.collapsed .fm-mode-return::after{content:"↩";font-size:17px}
+@media(max-width:768px){
+  .mode-badge{display:none}
+}
