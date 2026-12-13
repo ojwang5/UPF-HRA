@@ -306,8 +306,10 @@ include __DIR__ . '/../includes/header.php';
     <div class="course-form-grid">
       <div class="form-group course-form-wide">
         <label for="course-employee">Officer <span class="course-required">Required</span></label>
-        <select id="course-employee" name="employee_id" required>
-          <option value="">— select officer —</option>
+        <select id="course-employee" name="employee_id" required data-personnel-search
+                data-ps-placeholder="Search force/serial number, rank or name…"
+                data-ps-message="Search and select the officer.">
+          <option value="">- select officer -</option>
           <?php foreach ($emps as $emp):
             $workArea = implode(' / ', array_filter([$emp['region_name'] ?? '', $emp['directorate'] ?? '', $emp['unit'] ?? '']));
           ?><option value="<?= (int)$emp['id'] ?>"><?= e(personnel_label($emp)) ?><?= $workArea !== '' ? ' — '.e($workArea) : '' ?></option><?php endforeach; ?>

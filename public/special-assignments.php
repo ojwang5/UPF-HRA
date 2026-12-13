@@ -126,7 +126,9 @@ include __DIR__ . '/../includes/header.php';
   <?= csrf_field() ?>
           <input type="hidden" name="action" value="create">
           <div class="form-group"><label>Employee</label>
-            <select name="employee_id" required><option value="">— select —</option>
+            <select name="employee_id" required data-personnel-search
+                    data-ps-placeholder="Search force/serial number, rank or name…"
+                    data-ps-message="Search and select the officer."><option value="">— select —</option>
               <?php foreach ($emps as $emp): ?><option value="<?= $emp['id'] ?>"><?= e(personnel_label($emp)) ?></option><?php endforeach; ?>
             </select>
           </div>
@@ -220,7 +222,9 @@ include __DIR__ . '/../includes/header.php';
                   <input type="hidden" name="action" value="edit">
                   <input type="hidden" name="id" value="<?= $r['id'] ?>">
                   <div class="form-group"><label>Employee</label>
-                    <select name="employee_id" required><option value="">— select —</option>
+                    <select name="employee_id" required data-personnel-search
+                            data-ps-placeholder="Search force/serial number, rank or name…"
+                            data-ps-message="Search and select the officer."><option value="">— select —</option>
                       <?php foreach ($emps as $emp): ?><option value="<?= $emp['id'] ?>" <?= (int)$emp['id']===(int)$r['employee_id']?'selected':'' ?>><?= e(personnel_label($emp)) ?></option><?php endforeach; ?>
                     </select>
                   </div>

@@ -81,8 +81,10 @@ if ($module === 'transfers') {
     $stmt = $pdo->prepare("SELECT t.*, e.service_no, e.rank, e.full_name AS emp_name,
                                   fr.name AS from_region, fdv.name AS from_division, fst.name AS from_station, fpt.name AS from_post,
                                   tr.name AS to_region,   tdv.name AS to_division,   tst.name AS to_station,   tpt.name AS to_post,
-                                  fd.name AS from_dir, fu.name AS from_unit, td.name AS to_dir, tu.name AS to_unit
+                                  fd.name AS from_dir, fu.name AS from_unit, td.name AS to_dir, tu.name AS to_unit,
+                                  resp.name AS responsibility
                            FROM transfers t
+                           LEFT JOIN responsibilities resp ON resp.id=t.responsibility_id
                            JOIN employees e ON e.id=t.employee_id
                            LEFT JOIN regions    fr  ON fr.id=t.from_region_id
                            LEFT JOIN divisions  fdv ON fdv.id=t.from_division_id
@@ -101,7 +103,7 @@ if ($module === 'transfers') {
                            LIMIT 5000");
     $stmt->execute($scopeP);
     $out = csv_begin('transfers-'.$today.'.csv');
-    fputcsv($out, ['service_no','rank','full_name','transfer_scope','from','to','reason',
+    fputcsv($out, ['service_no','rank','full_name','transfer_scope','from','to','reason','responsibility',
                    'transfer_date','effective_date','status','report_status','requested_at']);
     foreach ($stmt as $r) {
         if (($r['transfer_scope'] ?? 'hierarchy') === 'hierarchy') {
@@ -112,7 +114,7 @@ if ($module === 'transfers') {
             $to   = trim(($r['to_dir']??'—').' › '.($r['to_unit']??'—'), ' ›');
         }
         fputcsv($out, [$r['service_no'],$r['rank'],$r['emp_name'],$r['transfer_scope'],$from,$to,
-                       $r['reason'],$r['transfer_date'],$r['effective_date'],$r['status'],
+                       $r['reason'],$r['responsibility'] ?? '',$r['transfer_date'],$r['effective_date'],$r['status'],
                        $r['report_status'] ?? 'pending',$r['requested_at']]);
     }
     fclose($out); exit;

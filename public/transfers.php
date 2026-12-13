@@ -2,11 +2,15 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/notifications.php';
+require_once __DIR__ . '/../includes/transfer-watch.php';
 $user = require_min_rank('post_commander');
 $page = 'transfers';
 $page_title = 'Transfer Management';
 $pdo  = db();
 [$scopeW, $scopeP] = scope_where($user, 'e');
+
+// Warn destination commanders and declare overdue officers AWOL (14-day rule).
+run_transfer_reporting_watch($pdo);
 
 // ── Reference data for the forms ─────────────────────────────────────
 $regions  = $pdo->query("SELECT id, name FROM regions ORDER BY name")->fetchAll();
@@ -15,6 +19,10 @@ $stations = $pdo->query("SELECT id, division_id, name FROM stations ORDER BY nam
 $posts    = $pdo->query("SELECT id, station_id, name FROM posts ORDER BY name")->fetchAll();
 $directorates = $pdo->query("SELECT id, name FROM directorates WHERE active=1 ORDER BY name")->fetchAll();
 $units        = $pdo->query("SELECT u.id, u.directorate_id, u.name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.active=1 ORDER BY u.name")->fetchAll();
+$responsibilities = $pdo->query("SELECT id, name FROM responsibilities WHERE active=1 ORDER BY name")->fetchAll();
+
+/** Fixed reason vocabulary for every new transfer request. */
+$transferReasons = ['Normal', 'Reversion', 'Upgrade', 'Investigation'];
 
 /* ── Transfer helpers ─────────────────────────────────────────────────── */
 function transfer_emp_label(PDO $pdo, int $eid): string {
@@ -78,7 +86,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $tDate = $_POST['transfer_date'] ?? date('Y-m-d');
         $effDate = $_POST['effective_date'] ?? $tDate;
 
-        if ($e && valid_date($effDate)) {
+        // Reason is a fixed vocabulary; Responsibility comes from the Super
+        // Admin's master list. Both are validated server-side, not just in HTML.
+        $reason = trim((string)($_POST['reason'] ?? ''));
+        $respId = (int)($_POST['responsibility_id'] ?? 0);
+        $reasonOk = in_array($reason, $transferReasons, true);
+        $respOk = false;
+        if ($respId > 0) {
+            $rs = $pdo->prepare("SELECT COUNT(*) FROM responsibilities WHERE id=? AND active=1");
+            $rs->execute([$respId]);
+            $respOk = (int)$rs->fetchColumn() > 0;
+        } elseif (!$responsibilities) {
+            // No master data has been configured yet; allow the record to be
+            // saved without a responsibility rather than blocking all transfers.
+            $respOk = true;
+        }
+
+        if (!$reasonOk) {
+            flash('err', 'Select a valid reason: ' . implode(', ', $transferReasons) . '.');
+        } elseif (!$respOk) {
+            flash('err', 'Select a valid responsibility from the master list.');
+        } elseif ($e && valid_date($effDate)) {
             if ($scope === 'hierarchy') {
                 $toPost     = (int)($_POST['to_post_id'] ?? 0);
                 $toPostRow  = null;
@@ -97,13 +125,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $pdo->prepare("INSERT INTO transfers
                             (employee_id, movement_type, transfer_scope, from_region_id, from_division_id, from_station_id, from_post_id,
-                             to_region_id, to_division_id, to_station_id, to_post_id, reason, transfer_date, effective_date,
-                             status, requested_by) VALUES (?,?,? ,?,?,?,?, ?,?,?,?, ?,?,?, 'pending', ?)")
+                             to_region_id, to_division_id, to_station_id, to_post_id, reason, responsibility_id, transfer_date, effective_date,
+                             status, requested_by) VALUES (?,?,? ,?,?,?,?, ?,?,?,?, ?,?, ?,?, 'pending', ?)")
                         ->execute([
                             $eid, $movement, $scope,
                             $e['region_id'], $e['division_id'], $e['station_id'], $e['post_id'],
                             $toRegionId, $toDivision, $toStation, $toPost,
-                            trim($_POST['reason'] ?? '') ?: null, $tDate, $effDate, $user['id']
+                            $reason, $respId > 0 ? $respId : null, $tDate, $effDate, $user['id']
                         ]);
                     $tid = (int)$pdo->lastInsertId();
                     $rec = [
@@ -135,13 +163,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $pdo->prepare("INSERT INTO transfers
                             (employee_id, movement_type, transfer_scope, from_directorate_id, from_unit_id,
-                             to_directorate_id, to_unit_id, reason, transfer_date, effective_date,
-                             status, requested_by) VALUES (?,?,?, ?,?, ?,?, ?,?,?, 'pending', ?)")
+                             to_directorate_id, to_unit_id, reason, responsibility_id, transfer_date, effective_date,
+                             status, requested_by) VALUES (?,?,?, ?,?, ?,?, ?,?, ?,?, 'pending', ?)")
                         ->execute([
                             $eid, $movement, $scope,
                             $fromDirId, $fromUnitId,
                             $toDirId ?: null, $toUnitId ?: null,
-                            trim($_POST['reason'] ?? '') ?: null, $tDate, $effDate, $user['id']
+                            $reason, $respId > 0 ? $respId : null, $tDate, $effDate, $user['id']
                         ]);
                     $tid = (int)$pdo->lastInsertId();
                     $rec = [
@@ -231,21 +259,42 @@ $scopeFilter = $_GET['scope'] ?? '';
 $statusFilter = $_GET['status'] ?? '';
 $movementFilter = $_GET['movement'] ?? '';
 $employeeFilter = (int)($_GET['employee_id'] ?? 0);
+$view = (string)($_GET['view'] ?? '');
+if (!in_array($view, ['pending','reported','not_reported','on_transfer','cancelled'], true)) $view = '';
+
 $extra = '';
 $extraParams = $scopeP;
 if (in_array($scopeFilter, ['hierarchy','directorate'], true)) $extra .= " AND t.transfer_scope='$scopeFilter'";
 if ($statusFilter !== '' && preg_match('/^(pending|approved|rejected|executed|cancelled)$/', $statusFilter)) $extra .= " AND t.status='$statusFilter'";
 if (in_array($movementFilter, ['transfer','attachment'], true)) $extra .= " AND t.movement_type='$movementFilter'";
 if ($employeeFilter > 0) { $extra .= " AND t.employee_id=?"; $extraParams[] = $employeeFilter; }
+switch ($view) {
+    case 'pending':
+        $extra .= " AND t.status='pending'";
+        break;
+    case 'reported':
+        $extra .= " AND t.report_status='reported'";
+        break;
+    case 'not_reported':
+        $extra .= " AND t.report_status='pending' AND t.awol_at IS NOT NULL";
+        break;
+    case 'on_transfer':
+        $extra .= " AND t.status='executed' AND t.report_status='pending' AND t.awol_at IS NULL";
+        break;
+    case 'cancelled':
+        $extra .= " AND t.status='cancelled'";
+        break;
+}
 
 $rows = $pdo->prepare("
     SELECT t.*, e.full_name AS emp_name, e.service_no, e.rank,
            fr.name AS from_region, fdv.name AS from_division, fst.name AS from_station, fpt.name AS from_post,
            tr.name AS to_region,  tdv.name AS to_division,  tst.name AS to_station,  tpt.name AS to_post,
            fd.name AS from_dir, fu.name AS from_unit, td.name AS to_dir, tu.name AS to_unit,
-           req.full_name AS requested_by_name
+           resp.name AS responsibility, req.full_name AS requested_by_name
     FROM transfers t
     JOIN employees e ON e.id=t.employee_id
+    LEFT JOIN responsibilities resp ON resp.id=t.responsibility_id
     LEFT JOIN regions   fr ON fr.id=t.from_region_id
     LEFT JOIN divisions fdv ON fdv.id=t.from_division_id
     LEFT JOIN stations  fst ON fst.id=t.from_station_id
@@ -272,9 +321,26 @@ if ($employeeFilter > 0) {
     $historyEmp = $hs->fetch() ?: null;
 }
 
-$pendingCount = count(array_filter($transfers, fn($t)=>$t['status']==='pending'));
-$approvedCount = count(array_filter($transfers, fn($t)=>$t['status']==='approved'));
-$executedCount = count(array_filter($transfers, fn($t)=>$t['status']==='executed'));
+$statStmt = $pdo->prepare("
+    SELECT
+        COALESCE(SUM(t.status='pending'), 0) AS pending,
+        COALESCE(SUM(t.status='approved'), 0) AS approved,
+        COALESCE(SUM(t.status='executed' AND t.report_status='reported'), 0) AS reported,
+        COALESCE(SUM(t.status='executed' AND t.report_status='pending' AND t.awol_at IS NOT NULL), 0) AS not_reported,
+        COALESCE(SUM(t.status='executed' AND t.report_status='pending' AND t.awol_at IS NULL), 0) AS on_transfer,
+        COALESCE(SUM(t.status='cancelled'), 0) AS cancelled
+    FROM transfers t
+    JOIN employees e ON e.id=t.employee_id
+    WHERE $scopeW
+");
+$statStmt->execute($scopeP);
+$transferStats = $statStmt->fetch() ?: [];
+foreach (['pending','approved','reported','not_reported','on_transfer','cancelled'] as $key) {
+    $transferStats[$key] = (int)($transferStats[$key] ?? 0);
+}
+$pendingCount = $transferStats['pending'];
+$approvedCount = $transferStats['approved'];
+$executedCount = $transferStats['on_transfer'] + $transferStats['reported'] + $transferStats['not_reported'];
 
 $page_style = <<<'CSS'
 .transfer-block{border:1px dashed var(--border);border-radius:8px;padding:10px 12px}
@@ -285,7 +351,7 @@ include __DIR__ . '/../includes/header.php';
 ?>
 <div class="page-header">
   <div><h1>Transfer Management</h1>
-    <div class="desc">Post personnel between regions, divisions, stations &amp; posts, or between directorates &amp; units · <?= $pendingCount ?> pending · <?= $approvedCount ?> approved · <?= $executedCount ?> executed · affected parties are notified on every update</div></div>
+    <div class="desc">Post personnel between regions, divisions, stations &amp; posts, or between directorates &amp; units · <?= $pendingCount ?> pending · <?= $approvedCount ?> approved · <?= $executedCount ?> executed · officers must report within <?= TRANSFER_REPORT_GRACE_DAYS ?> days of an executed transfer or they are declared AWOL and commanders are alerted</div></div>
   <div class="action-bar">
     <!-- Scope filter -->
     <details class="form-panel">
@@ -312,12 +378,34 @@ include __DIR__ . '/../includes/header.php';
             </select>
           </div>
           <?php if ($employeeFilter > 0): ?><input type="hidden" name="employee_id" value="<?= $employeeFilter ?>"><?php endif; ?>
+          <?php if ($view !== ''): ?><input type="hidden" name="view" value="<?= e($view) ?>"><?php endif; ?>
           <button class="btn-icon bi-primary" type="submit" title="Apply"><?= ICO_SAVE ?></button>
+          <?php if ($view !== '' || $statusFilter !== '' || $scopeFilter !== '' || $movementFilter !== ''): ?>
+            <a class="btn-icon bi-secondary" href="/transfers.php" title="Clear filters"><?= ICO_CANCEL ?></a>
+          <?php endif; ?>
         </form>
       </div>
     </details>
     <a class="btn-icon bi-secondary" href="/records-export.php?module=transfers" title="Export transfers to CSV"><?= ICO_DL ?></a>
-    <a class="btn-icon bi-secondary" href="/records-import.php?module=transfers" title="Bulk import transfers (CSV)"><?= ICO_GEN ?></a>
+    <details class="form-panel">
+      <summary><button type="button" class="btn-icon bi-secondary" title="Bulk upload transfers (CSV)"><?= ICO_GEN ?></button></summary>
+      <div class="form-body" style="padding:14px 16px;min-width:330px">
+        <h4 style="margin:0 0 8px;font-size:13px">Bulk transfer upload</h4>
+        <form method="post" action="/records-import.php" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:8px">
+          <?= csrf_field() ?>
+          <input type="hidden" name="module" value="transfers">
+          <input type="file" name="csv_file" accept=".csv,text/csv" required>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;font-weight:500;color:var(--text)">
+            <input type="checkbox" name="dry_run" value="1"> Dry run (preview only)
+          </label>
+          <div class="action-bar" style="justify-content:flex-start">
+            <button class="btn-icon bi-gold bi-sm" type="submit" title="Upload and process"><?= ICO_SEND ?></button>
+            <a class="btn-icon bi-secondary bi-sm" href="/records-import.php?module=transfers&amp;tpl=1" title="Download CSV template"><?= ICO_DL ?></a>
+          </div>
+        </form>
+        <div class="muted" style="font-size:11px;margin-top:8px">One row per officer. Required: service_no. Supports hierarchy or directorate destinations, reason, responsibility and movement type.</div>
+      </div>
+    </details>
     <div class="panel-wrap">
       <button class="btn-icon bi-primary" data-panel="panel-new" title="New transfer request"><?= ICO_PLUS ?></button>
       <div class="panel-drop" id="panel-new" style="min-width:640px">
@@ -326,12 +414,16 @@ include __DIR__ . '/../includes/header.php';
   <?= csrf_field() ?>
           <input type="hidden" name="action" value="create">
           <div class="form-row">
-            <div class="form-group" style="flex:2"><label>Employee</label>
-              <select name="employee_id" required id="tr-employee"><option value="">— select —</option>
+            <div class="form-group" style="flex:2"><label>Employee (force/serial number, rank, names)</label>
+              <select name="employee_id" required id="tr-employee" data-personnel-search
+                      data-ps-placeholder="Search force/serial number, rank or name…"
+                      data-ps-message="Search and select the officer to transfer."><option value="">— select —</option>
                 <?php foreach ($selectEmps as $emp): ?><option value="<?= $emp['id'] ?>"
                   data-region="<?= (int)$emp['region_id'] ?>" data-division="<?= (int)$emp['division_id'] ?>"
                   data-station="<?= (int)$emp['station_id'] ?>" data-post="<?= (int)$emp['post_id'] ?>"
-                  data-dir="<?= e($emp['directorate']??'') ?>" data-unit="<?= e($emp['unit']??'') ?>"><?= e(personnel_label($emp)) ?></option>
+                  data-dir="<?= e($emp['directorate']??'') ?>" data-unit="<?= e($emp['unit']??'') ?>"
+                  data-serial="<?= e((string)$emp['service_no']) ?>" data-rank="<?= e((string)$emp['rank']) ?>"
+                  data-name="<?= e((string)$emp['full_name']) ?>"><?= e(personnel_label($emp)) ?></option>
                 <?php endforeach; ?>
               </select>
             </div>
@@ -347,6 +439,12 @@ include __DIR__ . '/../includes/header.php';
                 <option value="attachment">Attachment (temporary)</option>
               </select>
             </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group"><label>Force / Serial Number</label><input type="text" id="tr-serial" disabled></div>
+            <div class="form-group"><label>Rank</label><input type="text" id="tr-rank-field" disabled></div>
+            <div class="form-group" style="flex:2"><label>Names</label><input type="text" id="tr-name-field" disabled></div>
           </div>
 
           <div id="tr-hierarchy" class="transfer-block">
@@ -404,9 +502,31 @@ include __DIR__ . '/../includes/header.php';
           </div>
 
           <div class="form-row">
+            <div class="form-group"><label>Reason</label>
+              <select name="reason" required>
+                <option value="">— select reason —</option>
+                <?php foreach ($transferReasons as $reasonOption): ?>
+                  <option value="<?= e($reasonOption) ?>"><?= e($reasonOption) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="form-group"><label>Responsibility</label>
+              <select name="responsibility_id" <?= $responsibilities ? 'required' : '' ?>>
+                <?php if (!$responsibilities): ?>
+                  <option value="0">— none configured —</option>
+                <?php else: ?>
+                  <option value="">— select responsibility —</option>
+                  <?php foreach ($responsibilities as $resp): ?>
+                    <option value="<?= (int)$resp['id'] ?>"><?= e((string)$resp['name']) ?></option>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </select>
+              <?php if (!$responsibilities): ?>
+                <div class="muted" style="font-size:11px">The Super Admin must add responsibilities before one can be selected.</div>
+              <?php endif; ?>
+            </div>
             <div class="form-group"><label>Transfer Date</label><input type="date" name="transfer_date" value="<?= date('Y-m-d') ?>"></div>
             <div class="form-group"><label>Effective Date</label><input type="date" name="effective_date" value="<?= date('Y-m-d') ?>"></div>
-            <div class="form-group" style="flex:2"><label>Reason</label><input type="text" name="reason" placeholder="e.g. Operational need, promotion, transfer request"></div>
           </div>
           <div class="action-bar" style="justify-content:flex-end">
             <button class="btn-icon bi-gold bi-lg" type="submit" title="Submit transfer"><?= ICO_SEND ?></button>
@@ -441,11 +561,12 @@ include __DIR__ . '/../includes/header.php';
   <div class="table-wrap">
     <table>
       <thead><tr>
-        <th>File/Force No</th><th>Rank</th><th>Full Name</th><th>Type / Movement</th><th>From</th><th>To</th>
-        <th>Effective</th><th>Reason</th><th>Status</th><th>Reporting</th><th style="width:150px"></th>
+        <th style="width:48px">S/No</th><th>Force / Serial No</th><th>Rank</th><th>Names</th>
+        <th>From</th><th>To</th><th>Reason</th><th>Responsibility</th>
+        <th>Effective</th><th>Status</th><th>Reporting</th><th style="width:150px"></th>
       </tr></thead>
       <tbody>
-        <?php foreach ($transfers as $r):
+        <?php foreach ($transfers as $rowNo => $r):
           if ($r['transfer_scope']==='hierarchy') {
             $from = trim(($r['from_region']??'').' › '.($r['from_division']??'').' › '.($r['from_station']??'').' › '.($r['from_post']??''),' › ');
             $to   = trim(($r['to_region']??'').' › '.($r['to_division']??'').' › '.($r['to_station']??'').' › '.($r['to_post']??''),' › ');
@@ -457,18 +578,22 @@ include __DIR__ . '/../includes/header.php';
           }
         ?>
         <tr>
+          <td><?= $rowNo + 1 ?></td>
           <td style="font-family:monospace;font-size:12px"><?= e($r['service_no']) ?></td>
           <td style="white-space:nowrap"><?= e($r['rank']) ?></td>
-          <td><a href="/transfers.php?employee_id=<?= (int)$r['employee_id'] ?>" title="View movement history" style="text-decoration:none"><strong><?= e($r['emp_name']) ?></strong></a></td>
           <td>
-            <span class="badge <?= $r['transfer_scope']==='hierarchy'?'badge-special_assignment':'badge-undeployed' ?>"><?= $type ?></span>
-            <span class="badge <?= ($r['movement_type'] ?? 'transfer')==='attachment'?'badge-leave':'badge-present' ?>"><?= ($r['movement_type'] ?? 'transfer')==='attachment' ? 'Attachment' : 'Transfer' ?></span>
+            <a href="/transfers.php?employee_id=<?= (int)$r['employee_id'] ?>" title="View movement history" style="text-decoration:none"><strong><?= e($r['emp_name']) ?></strong></a>
+            <div style="margin-top:3px">
+              <span class="badge <?= $r['transfer_scope']==='hierarchy'?'badge-special_assignment':'badge-undeployed' ?>"><?= $type ?></span>
+              <span class="badge <?= ($r['movement_type'] ?? 'transfer')==='attachment'?'badge-leave':'badge-present' ?>"><?= ($r['movement_type'] ?? 'transfer')==='attachment' ? 'Attachment' : 'Transfer' ?></span>
+            </div>
           </td>
           <td style="font-size:12px;max-width:150px"><?= e($from) ?></td>
           <td style="font-size:12px;max-width:150px"><strong><?= e($to) ?></strong></td>
+          <td style="font-size:12px;max-width:140px"><?= e($r['reason']??'—') ?></td>
+          <td style="font-size:12px;max-width:160px"><?= e($r['responsibility']??'—') ?></td>
           <td style="white-space:nowrap;font-size:12px"><?= e(date('j M y', strtotime($r['effective_date']))) ?><br>
             <span class="muted" style="font-size:10px">req <?= e(date('j M y', strtotime($r['requested_at']))) ?></span></td>
-          <td style="font-size:12px;max-width:180px"><?= e($r['reason']??'—') ?></td>
           <td><?= transfer_status_badge($r['status']) ?>
             <?php if ($r['review_notes']): ?><div class="muted" style="font-size:10px"><?= e($r['review_notes']) ?></div><?php endif; ?></td>
           <td style="font-size:11px">
@@ -526,7 +651,7 @@ include __DIR__ . '/../includes/header.php';
           </td>
         </tr>
         <?php endforeach; ?>
-        <?php if (!$transfers): ?><tr><td colspan="11" style="text-align:center;color:var(--muted);padding:24px">No transfer records found.</td></tr><?php endif; ?>
+        <?php if (!$transfers): ?><tr><td colspan="12" style="text-align:center;color:var(--muted);padding:24px">No transfer records found.</td></tr><?php endif; ?>
       </tbody>
     </table>
   </div>
@@ -584,7 +709,7 @@ include __DIR__ . '/../includes/header.php';
   <?php foreach ($directorates as $d): ?>dirMap[<?= (int)$d['id'] ?>] = <?= json_encode($d['name']) ?>;<?php endforeach; ?>
   var unitMap = {};
   <?php foreach ($units as $u): ?>unitMap[<?= (int)$u['id'] ?>] = <?= json_encode($u['name']) ?>;<?php endforeach; ?>
-  $emp.addEventListener('change', function(){
+  function syncEmployeeFields(){
     var opt = $emp.options[$emp.selectedIndex];
     if(!opt || opt.value==='') return;
     setText('tr-from-region', lookupName(regions, opt.dataset.region));
@@ -593,7 +718,12 @@ include __DIR__ . '/../includes/header.php';
     setText('tr-from-post', lookupName(posts, opt.dataset.post));
     setText('tr-from-dir', opt.dataset.dir);
     setText('tr-from-unit', opt.dataset.unit);
-  });
+    setText('tr-serial', opt.dataset.serial);
+    setText('tr-rank-field', opt.dataset.rank);
+    setText('tr-name-field', opt.dataset.name);
+  }
+  $emp.addEventListener('change', syncEmployeeFields);
+  syncEmployeeFields();
   // Map name list -> label lookup helper
   function lookupName(list, id){
     id = parseInt(id,10);

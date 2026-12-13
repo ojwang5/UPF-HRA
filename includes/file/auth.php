@@ -64,6 +64,7 @@ const FM_PERMISSIONS = [
     'fm.document.upload', 'fm.document.download', 'fm.document.delete',
     'fm.alert.view', 'fm.report.view', 'fm.report.export', 'fm.audit.view',
     'fm.user.manage', 'fm.settings.manage', 'fm.transfer.manage',
+    'fm.request.view', 'fm.request.manage', 'fm.request.dispatch', 'fm.request.return',
 ];
 
 /** Default grant matrix. Stored in fm_permissions and editable by Super Admin. */
@@ -73,7 +74,11 @@ function fm_default_permissions(): array {
         'fm.view', 'fm.file.view', 'fm.file.search', 'fm.file.qr',
         'fm.movement.view', 'fm.storage.view', 'fm.inventory.view',
         'fm.document.view', 'fm.alert.view', 'fm.report.view',
+        'fm.request.view',
     ];
+    /* Registry officers approve, release and receive personnel-file requests
+       for the files they hold. Read-only and inventory roles only view them. */
+    $requestOfficer = ['fm.request.manage', 'fm.request.dispatch', 'fm.request.return'];
     return [
         'fm_super_admin' => $all,
         'fm_hr_records_admin' => array_values(array_diff($all, [
@@ -84,22 +89,22 @@ function fm_default_permissions(): array {
             // platform configuration or account administration.
             'fm.settings.manage', 'fm.user.manage',
         ])),
-        'fm_oc_ap' => array_merge($read, [
+        'fm_oc_ap' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.ap',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.report.export',
         ]),
-        'fm_oc_open' => array_merge($read, [
+        'fm_oc_open' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.open',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.report.export',
         ]),
-        'fm_oc_confidential' => array_merge($read, [
+        'fm_oc_confidential' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.confidential',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.report.export',
         ]),
-        'fm_oc_pension' => array_merge($read, [
+        'fm_oc_pension' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.pension',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.transfer.manage',
@@ -108,6 +113,7 @@ function fm_default_permissions(): array {
         'fm_movement_officer' => array_merge($read, [
             'fm.movement.create', 'fm.movement.dispatch', 'fm.movement.return',
             'fm.institution.manage', 'fm.report.export',
+            'fm.request.dispatch', 'fm.request.return',
         ]),
         'fm_inventory_officer' => array_merge($read, [
             'fm.storage.manage', 'fm.inventory.verify', 'fm.file.edit',
@@ -467,6 +473,14 @@ function fm_file_action_label(string $type): string {
         'qr_verified' => 'QR label verified',
         'inventory_verified' => 'Inventory item verified',
         'alert_resolved' => 'Alert resolved',
+        'request_created' => 'Personnel file requested',
+        'request_approved' => 'File request approved',
+        'request_rejected' => 'File request rejected',
+        'request_dispatched' => 'File released on request',
+        'request_received' => 'Requester acknowledged receipt',
+        'request_return_confirmed' => 'Requester confirmed return',
+        'request_returned' => 'File returned from request',
+        'request_cancelled' => 'File request cancelled',
     ];
     return $labels[$type] ?? ucwords(str_replace('_', ' ', $type));
 }

@@ -58,6 +58,7 @@ if ($page_css_url !== '' && str_starts_with($page_css_url, '/')) {
 <style><?= $page_style ?></style>
 <?php endif; ?>
 <link rel="icon" type="image/jpeg" href="<?= e(asset_url('/assets/logo.jpg')) ?>">
+<script src="<?= e(asset_url('/assets/personnel-search.js')) ?>" defer></script>
 <script>
   // Apply saved theme before first paint to avoid flash
   (function(){

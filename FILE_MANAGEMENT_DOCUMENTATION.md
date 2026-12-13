@@ -260,6 +260,20 @@ Request (pending) → Approve → Dispatch → Acknowledge → Return to home re
 
 `Audit Trail` filters the `fm_audit_logs` table by user, action, date and module. Sensitive events also call the existing `log_activity()`.
 
+### 8.12 Personnel file requests
+
+HRAS users from **DPC (division commander) upwards** use `/file-requests.php` to request a personnel file for an officer under their command. The request records the requester, their command scope, the file, the purpose and an optional needed-by date. The database table `fm_file_requests` has its own lifecycle:
+
+`pending → approved → dispatched → acknowledged → returned`
+
+with `rejected` and `cancelled` as terminal alternatives. A generated `active_file_id` unique key (pending/approved/dispatched/acknowledged) prevents a second open request for the same file. The service also checks `fm_movements` so a file cannot be requested while it is already out on a movement.
+
+File Management staff process requests at `/file/requests.php` using `fm.request.view`, `fm.request.manage` (approve/reject), `fm.request.dispatch` (release) and `fm.request.return` (receive back). The requester acknowledges receipt and confirms the return; staff can only close the request after that confirmation, and receiving the file restores its home location exactly like a movement return. Every transition writes an `fm_file_request_events` row, a file timeline event, an audit entry and a targeted notification. Requests for Confidential files are refused; use the Confidential Control process instead.
+
+### 8.13 Transfer reason and responsibility master data
+
+New transfer requests use a fixed reason vocabulary (Normal, Reversion, Upgrade, Investigation). The selected `responsibility_id` references the `responsibilities` master table, which only the Super Administrator maintains at `/responsibilities.php`; other users see active entries in the transfer form. Responsibilities referenced by a transfer cannot be deleted, only deactivated.
+
 ---
 
 ## 9. CLI tools

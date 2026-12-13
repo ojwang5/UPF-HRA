@@ -3,7 +3,7 @@
 **Engine:** MySQL / MariaDB (InnoDB, `utf8mb4_unicode_ci`, foreign keys enforced)
 **Database:** `hras` by default (configurable through `DB_*` in `includes/config.php` / `config.local.php`)
 **Schema source of truth:** `includes/db.php` — one final MySQL DDL list in `schema_statements()`
-**Current schema version:** 23 (tracked in `schema_migrations`)
+**Current schema version:** 24 (tracked in `schema_migrations`)
 **Legacy data:** `data/mdd.sqlite` was converted to the importable MySQL dump `data/mdd.sql`; regenerate it with `php tools/export_sqlite_to_sql.php` (see `XAMPP_SETUP.md`)
 
 ---
@@ -354,7 +354,8 @@ erDiagram
 | from_unit_id | INT | FK → `units.id` |
 | to_directorate_id | INT | FK → `directorates.id` |
 | to_unit_id | INT | FK → `units.id` |
-| reason | TEXT | |
+| reason | TEXT | Fixed values on new requests: `Normal`, `Reversion`, `Upgrade`, `Investigation` (app-level) |
+| responsibility_id | INT | NULL, FK → `responsibilities.id` (v24) |
 | transfer_date | TEXT | NOT NULL |
 | effective_date | TEXT | NOT NULL |
 | status | TEXT | NOT NULL DEFAULT `'pending'`, CHECK (5 values) |
@@ -371,6 +372,21 @@ erDiagram
 | report_notes | TEXT | (v10) |
 
 > `from_*` hierarchy columns are historical snapshots (no FK) so past transfers survive hierarchy edits.
+
+#### `responsibilities`
+Super-Admin-maintained master data selected on new transfers.
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | INT UNSIGNED | PK AUTO_INCREMENT |
+| name | VARCHAR(191) | NOT NULL, UNIQUE |
+| description | TEXT | |
+| active | TINYINT(1) | NOT NULL DEFAULT 1 |
+| created_by | INT | NULL, FK → `users.id` |
+| created_at | DATETIME | NOT NULL DEFAULT `CURRENT_TIMESTAMP` |
+| updated_at | DATETIME | |
+
+> A responsibility referenced by any transfer cannot be deleted; deactivate it instead. New installations seed General Duty, Investigator, Station Duty Officer, Operations, Administration and Other.
 
 #### `special_assignments`
 | Column | Type | Constraints |
@@ -570,6 +586,8 @@ Known keys: `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_from_email
 | transfers | from_directorate_id / to_directorate_id | directorates | NO ACTION |
 | transfers | from_unit_id / to_unit_id | units | NO ACTION |
 | transfers | requested_by / reviewed_by / executed_by / reported_by | users | NO ACTION |
+| transfers | responsibility_id | responsibilities | NO ACTION |
+| responsibilities | created_by | users | NO ACTION |
 | special_assignments | employee_id | employees | **CASCADE** |
 | special_assignments | created_by | users | NO ACTION |
 | on_courses | employee_id | employees | **CASCADE** |
@@ -623,7 +641,8 @@ Known keys: `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_from_email
 | settings | PRIMARY KEY | UNIQUE | `key` |
 | employees | `idx_employees_active`, `idx_employees_region`, `idx_employees_division`, `idx_employees_station`, `idx_employees_post` | non-unique | active; region_id; division_id; station_id; post_id |
 | leave_requests | `idx_leave_requests_employee`, `idx_leave_requests_status` | non-unique | employee_id; status |
-| transfers | `idx_transfers_employee`, `idx_transfers_status` | non-unique | employee_id; status |
+| transfers | `idx_transfers_employee`, `idx_transfers_status`, `idx_transfers_responsibility` | non-unique | employee_id; status; responsibility_id |
+| responsibilities | `uq_responsibilities_name` | UNIQUE | name |
 | reports | `idx_reports_status`, `idx_reports_current_level` | non-unique | status; current_level |
 | daily_status | `idx_daily_status_date` | non-unique | `date` |
 | report_actions | `idx_report_actions_report` | non-unique | report_id |
@@ -665,6 +684,7 @@ Known keys: `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_from_email
 | v21 | Course intake field and pending/ongoing/halted/completed lifecycle statuses |
 | v22 | Require a non-blank intake on new course records and when updating an intake; legacy records remain unchanged |
 | v23 | `daily_status` CHECK + `wounded`, `death`, `retired`, `missing` (Sick / Wounded dashboard bucket) |
+| v24 | `responsibilities` master data; `transfers.responsibility_id` + index/FK; fixed transfer reason vocabulary |
 
 The SQLite → MySQL migration did **not** bump the logical version: v23 is now a
 single consolidated MySQL schema created by `init_schema()`, with the old

@@ -26,6 +26,7 @@ function fm_nav_structure(array $user): array {
             ['key' => 'movements', 'label' => 'Movement Register', 'href' => '/file/movements.php', 'perm' => 'fm.movement.view', 'icon' => 'list'],
             ['key' => 'approvals', 'label' => 'Approvals', 'href' => '/file/movements.php?view=approvals', 'perm' => 'fm.movement.approve', 'icon' => 'check'],
             ['key' => 'returns', 'label' => 'Awaiting Return', 'href' => '/file/movements.php?view=returns', 'perm' => 'fm.movement.view', 'icon' => 'return'],
+            ['key' => 'requests', 'label' => 'Personnel File Requests', 'href' => '/file/requests.php', 'perm' => 'fm.request.view', 'icon' => 'file'],
             ['key' => 'institutions', 'label' => 'External Institutions', 'href' => '/file/institutions.php', 'perm' => 'fm.movement.view', 'icon' => 'building'],
         ]],
         ['section' => 'Physical Records', 'items' => [

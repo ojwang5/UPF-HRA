@@ -249,11 +249,18 @@ function transfer_status_badge(string $s): string {
     return '<span class="badge '.$c.'">'.e($l).'</span>';
 }
 
-/** Badge showing whether a transferred officer reported at the new workplace. */
-function transfer_report_badge(string $s): string {
-    return $s === 'reported'
-        ? '<span class="badge badge-present">Reported</span>'
-        : '<span class="badge badge-sick">Pending report</span>';
+/**
+ * Badge showing whether a transferred officer reported at the new workplace.
+ * `$awol` is true once the 14-day transfer reporting window has expired.
+ */
+function transfer_report_badge(string $s, bool $awol = false): string {
+    if ($s === 'reported') {
+        return '<span class="badge badge-present">Reported</span>';
+    }
+    if ($awol) {
+        return '<span class="badge badge-awol" title="Did not report within 14 days of transfer">AWOL</span>';
+    }
+    return '<span class="badge badge-sick">Pending report</span>';
 }
 
 /* ═══ Selectable report scopes ═══════════════════════════════════════

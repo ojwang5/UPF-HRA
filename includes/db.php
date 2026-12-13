@@ -12,7 +12,7 @@ require_once __DIR__ . '/config.php';
  * To move an existing data/mdd.sqlite into MySQL, run:
  *   php tools/import_sqlite.php
  */
-const HRAS_SCHEMA_VERSION = 23;
+const HRAS_SCHEMA_VERSION = 25;
 
 function db_connect(): PDO {
     $pdo = new PDO(DB_DSN, DB_USER, DB_PASS, [
@@ -328,6 +328,18 @@ function schema_statements(): array {
         ) $engine",
 
         /* ── Movements & assignments ── */
+        "CREATE TABLE IF NOT EXISTS responsibilities (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(191) NOT NULL,
+            description TEXT NULL,
+            active TINYINT NOT NULL DEFAULT 1,
+            created_by INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NULL,
+            UNIQUE KEY uq_responsibilities_name (name),
+            CONSTRAINT fk_responsibilities_creator FOREIGN KEY (created_by) REFERENCES users(id)
+        ) $engine",
+
         "CREATE TABLE IF NOT EXISTS transfers (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
             employee_id INT UNSIGNED NOT NULL,
@@ -345,6 +357,7 @@ function schema_statements(): array {
             to_directorate_id INT UNSIGNED NULL,
             to_unit_id INT UNSIGNED NULL,
             reason TEXT NULL,
+            responsibility_id INT UNSIGNED NULL,
             transfer_date VARCHAR(10) NOT NULL,
             effective_date VARCHAR(10) NOT NULL,
             status VARCHAR(32) NOT NULL DEFAULT 'pending',
@@ -359,9 +372,13 @@ function schema_statements(): array {
             reported_by INT UNSIGNED NULL,
             reported_at DATETIME NULL,
             report_notes TEXT NULL,
+            awol_at DATETIME NULL,
+            awol_reason VARCHAR(255) NULL,
             movement_type VARCHAR(32) NOT NULL DEFAULT 'transfer',
             KEY idx_transfers_employee (employee_id),
             KEY idx_transfers_status (status),
+            KEY idx_transfers_responsibility (responsibility_id),
+            KEY idx_transfers_reporting (status, report_status, movement_type),
             CONSTRAINT chk_transfers_scope CHECK (transfer_scope IN ('hierarchy','directorate')),
             CONSTRAINT chk_transfers_status CHECK (status IN ('pending','approved','rejected','executed','cancelled')),
             CONSTRAINT chk_transfers_report_status CHECK (report_status IN ('pending','reported')),
@@ -375,6 +392,7 @@ function schema_statements(): array {
             CONSTRAINT fk_transfers_from_unit FOREIGN KEY (from_unit_id) REFERENCES units(id),
             CONSTRAINT fk_transfers_to_directorate FOREIGN KEY (to_directorate_id) REFERENCES directorates(id),
             CONSTRAINT fk_transfers_to_unit FOREIGN KEY (to_unit_id) REFERENCES units(id),
+            CONSTRAINT fk_transfers_responsibility FOREIGN KEY (responsibility_id) REFERENCES responsibilities(id),
             CONSTRAINT fk_transfers_requester FOREIGN KEY (requested_by) REFERENCES users(id),
             CONSTRAINT fk_transfers_reviewer FOREIGN KEY (reviewed_by) REFERENCES users(id),
             CONSTRAINT fk_transfers_executor FOREIGN KEY (executed_by) REFERENCES users(id),
@@ -638,6 +656,75 @@ function init_schema(PDO $pdo, bool $seed = true): void {
 /** Logical schema version (the historical SQLite user_version is retired). */
 function migrate(PDO $pdo): void {
     $v = (int)$pdo->query("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")->fetchColumn();
+
+    /* v24 — responsibility master data linked to transfers. CREATE TABLE IF
+       NOT EXISTS creates the master table on every request, but an existing
+       transfers table still needs the new column, index and foreign key. */
+    $exists = function (string $sql, array $params = []) use ($pdo): bool {
+        try {
+            $st = $pdo->prepare($sql);
+            $st->execute($params);
+            return (int)$st->fetchColumn() > 0;
+        } catch (\Throwable $e) {
+            return true; // never block the application on an introspection error
+        }
+    };
+    if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND COLUMN_NAME='responsibility_id'")) {
+        try {
+            $pdo->exec("ALTER TABLE transfers ADD COLUMN responsibility_id INT UNSIGNED NULL AFTER reason");
+        } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
+    }
+    if (!$exists("SELECT COUNT(*) FROM information_schema.STATISTICS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND INDEX_NAME='idx_transfers_responsibility'")) {
+        try {
+            $pdo->exec("ALTER TABLE transfers ADD KEY idx_transfers_responsibility (responsibility_id)");
+        } catch (\Throwable $e) { /* index may already exist or DDL is restricted */ }
+    }
+    if (!$exists("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+                  WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='transfers'
+                    AND CONSTRAINT_NAME='fk_transfers_responsibility'")) {
+        try {
+            $pdo->exec("ALTER TABLE transfers ADD CONSTRAINT fk_transfers_responsibility
+                        FOREIGN KEY (responsibility_id) REFERENCES responsibilities(id)");
+        } catch (\Throwable $e) { /* constraint may already exist or DDL is restricted */ }
+    }
+
+    /* Existing installations created before v24 have an empty master list.
+       Seed the starting values once; INSERT IGNORE keeps any admin edits. */
+    try {
+        if ((int)$pdo->query("SELECT COUNT(*) FROM responsibilities")->fetchColumn() === 0) {
+            $creator = $pdo->query("SELECT id FROM users WHERE role='superadmin' ORDER BY id LIMIT 1")->fetchColumn();
+            $ins = $pdo->prepare("INSERT IGNORE INTO responsibilities (name,description,created_by) VALUES (?,?,?)");
+            foreach (default_responsibilities() as [$name, $description]) {
+                $ins->execute([$name, $description, $creator ?: null]);
+            }
+        }
+    } catch (\Throwable $e) { /* seeding must never block the application */ }
+
+    /* v25 — transfer reporting compliance. Executed transfers give the officer
+       14 days to report; after that the watch marks the officer AWOL and warns
+       the destination commanders. Existing installations need the two columns
+       and the supporting index added in place. */
+    if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND COLUMN_NAME='awol_at'")) {
+        try {
+            $pdo->exec("ALTER TABLE transfers ADD COLUMN awol_at DATETIME NULL AFTER report_notes");
+        } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
+    }
+    if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND COLUMN_NAME='awol_reason'")) {
+        try {
+            $pdo->exec("ALTER TABLE transfers ADD COLUMN awol_reason VARCHAR(255) NULL AFTER awol_at");
+        } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
+    }
+    if (!$exists("SELECT COUNT(*) FROM information_schema.STATISTICS
+                  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND INDEX_NAME='idx_transfers_reporting'")) {
+        try {
+            $pdo->exec("ALTER TABLE transfers ADD KEY idx_transfers_reporting (status, report_status, movement_type)");
+        } catch (\Throwable $e) { /* index may already exist or DDL is restricted */ }
+    }
+
     if ($v < HRAS_SCHEMA_VERSION) {
         $pdo->prepare("INSERT INTO schema_migrations (version) VALUES (?)")
             ->execute([HRAS_SCHEMA_VERSION]);
@@ -681,6 +768,19 @@ function ensure_triggers(PDO $pdo): void {
 }
 
 /* ─── Fresh-install seed (MySQL counterpart of the old migration seeds) ── */
+
+/** Starting responsibility list; the Super Admin may rename or replace it. */
+function default_responsibilities(): array {
+    return [
+        ['General Duty', 'General operational deployment'],
+        ['Investigator', 'Criminal investigation responsibility'],
+        ['Station Duty Officer', 'Station-level duty and coordination'],
+        ['Operations', 'Operations and deployment planning'],
+        ['Administration', 'Administrative and records responsibility'],
+        ['Other', 'Any other responsibility approved by the Super Admin'],
+    ];
+}
+
 function seed_data(PDO $pdo): void {
     // Geographic hierarchy
     $regionDefs = [
@@ -762,6 +862,14 @@ function seed_data(PDO $pdo): void {
     // Accounts
     $pdo->prepare("INSERT INTO users (username,password_hash,full_name,role) VALUES (?,?,?,?)")
         ->execute(['admin', password_hash('admin123',PASSWORD_DEFAULT), 'Super Administrator', 'superadmin']);
+    $adminId = (int)$pdo->lastInsertId();
+
+    // Responsibility master data used by the transfer form. The Super Admin
+    // can rename, deactivate or add to this starting list at any time.
+    $respStmt = $pdo->prepare("INSERT IGNORE INTO responsibilities (name,description,created_by) VALUES (?,?,?)");
+    foreach (default_responsibilities() as [$rname, $rdesc]) {
+        $respStmt->execute([$rname, $rdesc, $adminId ?: null]);
+    }
 
     $rcDefs = ['KLA'=>['rcmd_kla','Kampala RC'],'RWZ'=>['rcmd_rwz','Rwizi RC'],'NKY'=>['rcmd_nky','N.Kyoga RC']];
     $userStmt = $pdo->prepare("INSERT INTO users (username,password_hash,full_name,role,region_id,division_id,station_id,post_id) VALUES (?,?,?,?,?,?,?,?)");

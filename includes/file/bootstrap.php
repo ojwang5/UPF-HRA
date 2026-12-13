@@ -11,6 +11,7 @@ require_once dirname(__DIR__) . '/helpers.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/service_files.php';
 require_once __DIR__ . '/service_movements.php';
+require_once __DIR__ . '/service_requests.php';
 require_once __DIR__ . '/service_documents.php';
 require_once __DIR__ . '/service_stats.php';
 require_once __DIR__ . '/qr.php';

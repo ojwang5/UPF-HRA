@@ -10,7 +10,7 @@ require_once dirname(__DIR__) . '/db.php';
  * tools/file_migrate.php. All tables carry the fm_ prefix to keep them clearly
  * separate from the HR records they reference.
  */
-const FM_SCHEMA_VERSION = 25;
+const FM_SCHEMA_VERSION = 26;
 
 /** @return string[] */
 function fm_schema_statements(): array {
@@ -197,6 +197,61 @@ function fm_schema_statements(): array {
             is_primary TINYINT NOT NULL DEFAULT 0,
             KEY idx_fm_recipients_movement (movement_id),
             CONSTRAINT fk_fm_recipients_movement FOREIGN KEY (movement_id) REFERENCES fm_movements(id) ON DELETE CASCADE
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS fm_file_requests (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            ref VARCHAR(64) NOT NULL,
+            file_id INT UNSIGNED NOT NULL,
+            requested_by INT UNSIGNED NOT NULL,
+            requester_name VARCHAR(255) NOT NULL,
+            requester_role VARCHAR(64) NOT NULL,
+            requester_scope VARCHAR(255) NULL,
+            purpose TEXT NOT NULL,
+            needed_by DATE NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'pending',
+            decided_by INT UNSIGNED NULL,
+            decided_at DATETIME NULL,
+            decision_notes TEXT NULL,
+            dispatched_by INT UNSIGNED NULL,
+            dispatched_at DATETIME NULL,
+            dispatch_ref VARCHAR(191) NULL,
+            acknowledged_at DATETIME NULL,
+            acknowledgement_note TEXT NULL,
+            return_confirmed_at DATETIME NULL,
+            return_note TEXT NULL,
+            return_condition VARCHAR(32) NULL,
+            received_by INT UNSIGNED NULL,
+            received_at DATETIME NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NULL,
+            active_file_id VARCHAR(32) GENERATED ALWAYS AS (
+                CASE WHEN status IN ('pending','approved','dispatched','acknowledged')
+                     THEN CAST(file_id AS CHAR) ELSE NULL END
+            ) STORED,
+            UNIQUE KEY uq_fm_file_requests_ref (ref),
+            UNIQUE KEY uq_fm_file_requests_active (active_file_id),
+            KEY idx_fm_file_requests_file (file_id, id),
+            KEY idx_fm_file_requests_requester (requested_by, id),
+            KEY idx_fm_file_requests_status (status),
+            CONSTRAINT chk_fm_file_requests_status CHECK (status IN ('pending','approved','dispatched','acknowledged','returned','rejected','cancelled')),
+            CONSTRAINT chk_fm_file_requests_condition CHECK (return_condition IS NULL OR return_condition IN ('good','fair','damaged','poor')),
+            CONSTRAINT fk_fm_file_requests_file FOREIGN KEY (file_id) REFERENCES fm_files(id),
+            CONSTRAINT fk_fm_file_requests_requester FOREIGN KEY (requested_by) REFERENCES users(id),
+            CONSTRAINT fk_fm_file_requests_decider FOREIGN KEY (decided_by) REFERENCES users(id),
+            CONSTRAINT fk_fm_file_requests_dispatcher FOREIGN KEY (dispatched_by) REFERENCES users(id),
+            CONSTRAINT fk_fm_file_requests_receiver FOREIGN KEY (received_by) REFERENCES users(id)
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS fm_file_request_events (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            request_id INT UNSIGNED NOT NULL,
+            event_type VARCHAR(48) NOT NULL,
+            details TEXT NULL,
+            actor_id INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_fm_file_request_events_request (request_id, id),
+            CONSTRAINT fk_fm_file_request_events_request FOREIGN KEY (request_id) REFERENCES fm_file_requests(id) ON DELETE CASCADE
         ) $engine",
 
         "CREATE TABLE IF NOT EXISTS fm_storage_rooms (

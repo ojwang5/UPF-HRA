@@ -168,4 +168,25 @@ Open an alert to jump to the file or movement, then resolve or escalate it.
 
 ---
 
+## 11. Personnel file requests (DPC and above)
+
+Officers from **DPC (Division Commander) upwards** can ask File Management for a personnel file belonging to an officer under their command.
+
+- In HRAS, open **Personnel File Requests** in the sidebar.
+- Choose an officer under your command, give the reason and (optionally) the date the file is needed, then submit. Only files held in the registry and not already out on a request or movement can be selected.
+- File Management reviews the request. Once it is **approved** and **released**, you acknowledge receipt from the same page.
+- When you send the file back, click **Confirm return**. File Management receives the file back into the registry, restores its home storage address and closes the request.
+- Confidential files are not requested through this module; use the Confidential Control process instead.
+
+File Management staff manage requests from **Personnel File Requests** inside the File Management mode (Movement section). The register shows every request, its requester, the officer, the purpose and the status, with actions to approve/reject, release, receive back or cancel.
+
+## 12. Transfer reason and responsibility
+
+On the HRAS **Transfers** page:
+
+- **Reason** is a fixed list: Normal, Reversion, Upgrade, Investigation.
+- **Responsibility** is chosen from master data maintained by the Super Administrator under **Responsibilities**. Other users can only select active responsibilities and cannot add or edit them. A responsibility already used on a transfer cannot be deleted; deactivate it instead.
+
+---
+
 *End of document.*
