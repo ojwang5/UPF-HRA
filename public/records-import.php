@@ -43,14 +43,16 @@ $MODULES = [
     'transfers' => [
         'title'    => 'Transfers',
         'back'     => '/transfers.php',
-        'required' => ['service_no'],
+        'required' => ['service_no', 'reason'],
         'columns'  => [
-            'service_no'        => 'Required · File/Force No of an active officer in your scope',
+            'service_no'        => 'Required - File/Force No of an active officer in your scope',
             'transfer_scope'    => 'hierarchy (default) or directorate',
-            'to_post_id'        => 'For hierarchy · numeric post id (see reference below)',
-            'to_directorate'    => 'For directorate · destination directorate name',
-            'to_unit'           => 'For directorate · destination unit name',
-            'reason'            => 'Reason for transfer',
+            'movement_type'     => 'transfer (default) or attachment',
+            'to_post_id'        => 'For hierarchy - numeric post id (see reference below)',
+            'to_directorate'    => 'For directorate - destination directorate name',
+            'to_unit'           => 'For directorate - destination unit name',
+            'reason'            => 'Required - Normal, Reversion, Upgrade or Investigation',
+            'responsibility'    => 'Responsibility name (must exist in master list) or ID',
             'transfer_date'     => 'YYYY-MM-DD (defaults to today)',
             'effective_date'    => 'YYYY-MM-DD (defaults to transfer date)',
         ],
@@ -99,7 +101,7 @@ if (isset($_GET['tpl'])) {
     } elseif ($module === 'assignments') {
         fputcsv($out, ['UPF-00001','Election Duty Task Team','Election Duty','Mbale','2026-01-10','2026-01-25','']);
     } else {
-        fputcsv($out, ['UPF-00001','hierarchy','12','','','Operational need','2026-01-05','2026-01-10']);
+        fputcsv($out, ['UPF-00001','hierarchy','transfer','12','','','Normal','General Duty','2026-01-05','2026-01-10']);
     }
     fclose($out);
     exit;
@@ -213,10 +215,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_FILES['csv_file']['name'])
             // transfers
             $scopeVal = strtolower($cell('transfer_scope', 'hierarchy'));
             if ($scopeVal !== 'directorate') $scopeVal = 'hierarchy';
+            $movement = strtolower($cell('movement_type', 'transfer'));
+            if ($movement !== 'attachment') $movement = 'transfer';
+            $reason = trim($cell('reason'));
+            $allowedReasons = ['Normal', 'Reversion', 'Upgrade', 'Investigation'];
             $tDate = $cell('transfer_date') ?: date('Y-m-d');
             $eff   = $cell('effective_date') ?: $tDate;
             if (!valid_date($tDate)) $rowErrs[] = "invalid transfer_date '{$tDate}'";
             if (!valid_date($eff))   $rowErrs[] = "invalid effective_date '{$eff}'";
+            if (!in_array($reason, $allowedReasons, true)) $rowErrs[] = "reason must be one of: " . implode(', ', $allowedReasons);
+
+            $respRaw = trim($cell('responsibility'));
+            $respId = null;
+            static $respRows = null;
+            if ($respRows === null) {
+                try { $respRows = $pdo->query("SELECT id, name, active FROM responsibilities ORDER BY name")->fetchAll(); }
+                catch (Throwable $e) { $respRows = []; }
+            }
+            $activeRespCount = 0;
+            foreach ($respRows as $rr) { if ((int)($rr['active'] ?? 0) === 1) $activeRespCount++; }
+            if ($respRaw !== '') {
+                foreach ($respRows as $rr) {
+                    if ((string)$rr['id'] === $respRaw || strcasecmp((string)$rr['name'], $respRaw) === 0) {
+                        if ((int)($rr['active'] ?? 0) === 1) { $respId = (int)$rr['id']; }
+                        else { $rowErrs[] = "responsibility '{$respRaw}' is inactive"; }
+                        break;
+                    }
+                }
+                if ($respId === null && !preg_grep('/responsibility .* is inactive/', $rowErrs)) {
+                    $rowErrs[] = "unknown responsibility '{$respRaw}'";
+                }
+            } elseif ($activeRespCount > 0) {
+                $rowErrs[] = 'responsibility is required (use a name from the Responsibilities master list)';
+            }
 
             $toPost = 0; $toDirId = null; $toUnitId = null;
             if ($scopeVal === 'hierarchy') {
@@ -250,12 +281,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_FILES['csv_file']['name'])
                     $chain->execute([$toPost]); $ch = $chain->fetch();
                     if (!$ch) { $results[] = ['err', "Row {$rowNum} [{$sno}]: could not resolve post hierarchy"]; $errors++; continue; }
                     $pdo->prepare("INSERT INTO transfers
-                            (employee_id, transfer_scope, from_region_id, from_division_id, from_station_id, from_post_id,
-                             to_region_id, to_division_id, to_station_id, to_post_id, reason, transfer_date, effective_date,
-                             status, requested_by) VALUES (?, 'hierarchy', ?,?,?,?, ?,?,?,?, ?,?,?, 'pending', ?)")
-                        ->execute([(int)$emp['id'], $emp['region_id'], $emp['division_id'], $emp['station_id'], $emp['post_id'],
+                            (employee_id, movement_type, transfer_scope, from_region_id, from_division_id, from_station_id, from_post_id,
+                             to_region_id, to_division_id, to_station_id, to_post_id, reason, responsibility_id, transfer_date, effective_date,
+                             status, requested_by) VALUES (?,?, 'hierarchy', ?,?,?,?, ?,?,?,?, ?,?, ?,?, 'pending', ?)")
+                        ->execute([(int)$emp['id'], $movement, $emp['region_id'], $emp['division_id'], $emp['station_id'], $emp['post_id'],
                                    $ch['region_id'], $ch['division_id'], $ch['station_id'], $toPost,
-                                   $cell('reason') ?: null, $tDate, $eff, $user['id']]);
+                                   $reason, $respId, $tDate, $eff, $user['id']]);
                     $desc = "to post #{$toPost}";
                 } else {
                     $fromDirId = null; $fromUnitId = null;
@@ -268,16 +299,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_FILES['csv_file']['name'])
                         $fromUnitId = (int)($q->fetchColumn() ?: 0) ?: null;
                     }
                     $pdo->prepare("INSERT INTO transfers
-                            (employee_id, transfer_scope, from_directorate_id, from_unit_id,
-                             to_directorate_id, to_unit_id, reason, transfer_date, effective_date,
-                             status, requested_by) VALUES (?, 'directorate', ?,?, ?,?, ?,?,?, 'pending', ?)")
-                        ->execute([(int)$emp['id'], $fromDirId, $fromUnitId, $toDirId, $toUnitId,
-                                   $cell('reason') ?: null, $tDate, $eff, $user['id']]);
+                            (employee_id, movement_type, transfer_scope, from_directorate_id, from_unit_id,
+                             to_directorate_id, to_unit_id, reason, responsibility_id, transfer_date, effective_date,
+                             status, requested_by) VALUES (?,?, 'directorate', ?,?, ?,?, ?,?, ?,?, 'pending', ?)")
+                        ->execute([(int)$emp['id'], $movement, $fromDirId, $fromUnitId, $toDirId, $toUnitId,
+                                   $reason, $respId, $tDate, $eff, $user['id']]);
                     $desc = 'to directorate/unit';
                 }
                 log_activity('Bulk Import Transfer', 'transfer', $desc, (int)$pdo->lastInsertId(), personnel_label($emp));
             }
-            $results[] = ['ok', "Row {$rowNum} [{$sno}]: ".e(personnel_label($emp))." → transfer request queued (pending)".($dryRun ? ' <em>[dry run]</em>' : '')];
+            $results[] = ['ok', "Row {$rowNum} [{$sno}]: ".e(personnel_label($emp))." -> transfer request queued (pending, {$movement}, {$reason})".($dryRun ? ' <em>[dry run]</em>' : '')];
             $imported++;
         }
         if ($handle !== null) fclose($handle);

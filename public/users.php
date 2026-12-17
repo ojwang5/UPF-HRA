@@ -131,19 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Null out every nullable FK that points at this user so the
                 // DELETE won't trip FOREIGN KEY constraint failures. Child rows
                 // with a NOT NULL user FK are removed instead (they use CASCADE).
-                $fkStmt = $pdo->prepare("
-                    SELECT k.TABLE_NAME AS tbl, k.COLUMN_NAME AS col, c.IS_NULLABLE AS nullable
-                    FROM information_schema.KEY_COLUMN_USAGE k
-                    JOIN information_schema.COLUMNS c
-                      ON c.TABLE_SCHEMA = k.TABLE_SCHEMA
-                     AND c.TABLE_NAME = k.TABLE_NAME
-                     AND c.COLUMN_NAME = k.COLUMN_NAME
-                    WHERE k.TABLE_SCHEMA = DATABASE()
-                      AND k.REFERENCED_TABLE_NAME = 'users'
-                      AND k.REFERENCED_COLUMN_NAME = 'id'
-                ");
-                $fkStmt->execute();
-                foreach ($fkStmt->fetchAll() as $fk) {
+                foreach (db_user_fk_columns($pdo) as $fk) {
                     $tbl = preg_replace('/[^A-Za-z0-9_]/', '', (string)$fk['tbl']);
                     $col = preg_replace('/[^A-Za-z0-9_]/', '', (string)$fk['col']);
                     if ($tbl === '' || $col === '' || $tbl === 'users') continue;

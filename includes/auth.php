@@ -127,6 +127,9 @@ function login(string $username, string $password): bool {
         $_SESSION['user_id']       = (int)$u['id'];
         $_SESSION['last_activity'] = time();
         $_SESSION['csrf_token']    = bin2hex(random_bytes(32));
+        // The landing page should be instant; offline replay/mirror can wait
+        // until the next request from this session.
+        $_SESSION['db_skip_maintenance_once'] = true;
         return true;
     }
     return false;

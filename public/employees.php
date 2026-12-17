@@ -494,7 +494,7 @@ include __DIR__ . '/../includes/header.php';
             <td style="font-size:12px;max-width:170px"><strong><?= e($tht) ?></strong></td>
             <td style="font-size:12px;max-width:150px"><?= e($th['reason']??'—') ?></td>
             <td><?= transfer_status_badge($th['status']) ?></td>
-            <td><?= transfer_report_badge($th['report_status'] ?? 'pending') ?></td>
+            <td><?= transfer_report_badge($th['report_status'] ?? 'pending', !empty($th['awol_at'])) ?></td>
           </tr>
           <?php endforeach; ?>
         </tbody>

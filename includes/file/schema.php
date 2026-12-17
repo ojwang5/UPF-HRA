@@ -514,24 +514,26 @@ function fm_schema_statements(): array {
  * returned, so an acknowledged movement is still considered active.
  */
 function fm_upgrade_schema(PDO $pdo): void {
-    try {
-        $st = $pdo->prepare("SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS
-                             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fm_movements'
-                               AND COLUMN_NAME='active_file_id'");
-        $st->execute();
-        $expr = (string)$st->fetchColumn();
-        if ($expr !== '' && !str_contains(strtolower($expr), 'acknowledged')) {
-            $pdo->exec("ALTER TABLE fm_movements
-                DROP INDEX uq_fm_movements_one_active,
-                MODIFY active_file_id VARCHAR(32) GENERATED ALWAYS AS (
-                    CASE WHEN status IN ('pending','approved','dispatched','acknowledged')
-                         THEN CAST(file_id AS CHAR) ELSE NULL END
-                ) STORED,
-                ADD UNIQUE KEY uq_fm_movements_one_active (active_file_id)");
+    if (!db_is_sqlite($pdo)) {
+        try {
+            $st = $pdo->prepare("SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS
+                                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fm_movements'
+                                   AND COLUMN_NAME='active_file_id'");
+            $st->execute();
+            $expr = (string)$st->fetchColumn();
+            if ($expr !== '' && !str_contains(strtolower($expr), 'acknowledged')) {
+                $pdo->exec("ALTER TABLE fm_movements
+                    DROP INDEX uq_fm_movements_one_active,
+                    MODIFY active_file_id VARCHAR(32) GENERATED ALWAYS AS (
+                        CASE WHEN status IN ('pending','approved','dispatched','acknowledged')
+                             THEN CAST(file_id AS CHAR) ELSE NULL END
+                    ) STORED,
+                    ADD UNIQUE KEY uq_fm_movements_one_active (active_file_id)");
+            }
+        } catch (\Throwable $e) {
+            // A read-only or restricted account cannot alter the table; the
+            // application still runs and the migration CLI reports the problem.
         }
-    } catch (\Throwable $e) {
-        // A read-only or restricted account cannot alter the table; the
-        // application still runs and the migration CLI reports the problem.
     }
 
     /* Version 25: Officer-in-Charge hierarchy and Pension registry rename.
@@ -599,13 +601,20 @@ function fm_init_schema(?PDO $pdo = null): void {
     static $done = false;
     if ($done) return;
     $pdo = $pdo ?: db();
-    foreach (fm_schema_statements() as $sql) {
-        $pdo->exec($sql);
+    // Module installation and reference seeding are not offline user changes.
+    $suppress = $pdo instanceof HRAS_PDO;
+    if ($suppress) $pdo->hrasSuppressJournal(true);
+    try {
+        foreach (fm_schema_statements() as $sql) {
+            foreach (db_ddl_statements($pdo, $sql) as $ddl) $pdo->exec($ddl);
+        }
+        fm_upgrade_schema($pdo);
+        fm_seed_reference_data($pdo);
+        $pdo->prepare("INSERT IGNORE INTO schema_migrations (version, applied_at) VALUES (?, NOW())")
+            ->execute([FM_SCHEMA_VERSION]);
+    } finally {
+        if ($suppress) $pdo->hrasSuppressJournal(false);
     }
-    fm_upgrade_schema($pdo);
-    fm_seed_reference_data($pdo);
-    $pdo->prepare("INSERT IGNORE INTO schema_migrations (version, applied_at) VALUES (?, NOW())")
-        ->execute([FM_SCHEMA_VERSION]);
     $done = true;
 }
 
@@ -637,9 +646,11 @@ function fm_seed_reference_data(PDO $pdo): void {
     $ist = $pdo->prepare("INSERT IGNORE INTO fm_external_institutions (code,name,category) VALUES (?,?,?)");
     foreach ($institutions as $i) $ist->execute($i);
 
-    foreach (fm_default_permissions() as $role => $perms) {
-        $pst = $pdo->prepare("INSERT IGNORE INTO fm_permissions (role_code,permission_code,allowed) VALUES (?,?,1)");
-        foreach ($perms as $perm) $pst->execute([$role, $perm]);
+    if (function_exists('fm_default_permissions')) {
+        foreach (fm_default_permissions() as $role => $perms) {
+            $pst = $pdo->prepare("INSERT IGNORE INTO fm_permissions (role_code,permission_code,allowed) VALUES (?,?,1)");
+            foreach ($perms as $perm) $pst->execute([$role, $perm]);
+        }
     }
 
     $defaults = [

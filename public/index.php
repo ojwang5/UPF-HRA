@@ -3,6 +3,7 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/notifications.php';
 require_once __DIR__ . '/../includes/mailer.php';
+require_once __DIR__ . '/../includes/transfer-watch.php';
 $user = require_login();
 // Dedicated File Management accounts use the module dashboard, not the HRMS one.
 if (($user['role'] ?? '') === 'file_user') { header('Location: /file/index.php'); exit; }
@@ -15,6 +16,7 @@ $detail = $_GET['detail'] ?? ''; // status to drill into
 
 if (valid_date($date)) { run_auto_status($pdo, $date, $user); }
 run_leave_countdown_notifications($pdo);
+run_transfer_reporting_watch($pdo);
 
 $rows = hierarchy_summary($pdo, $date, $user);
 $tot  = sum_totals($rows);

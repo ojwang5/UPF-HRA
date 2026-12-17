@@ -15,3 +15,12 @@ define('DB_NAME', 'hras');
 define('DB_USER', 'root');
 define('DB_PASS', '');
 define('DB_CHARSET', 'utf8mb4');
+
+/* Optional: dual database mode.
+ * 'auto'   (default) use MySQL online, local SQLite offline, sync on reconnect.
+ * 'mysql'  MySQL only. 'sqlite' local SQLite only. */
+// define('DB_DRIVER', 'auto');
+// define('DB_SQLITE_PATH', BASE_PATH . '/data/hras_offline.sqlite');
+// define('DB_MYSQL_TIMEOUT', 2);
+// define('DB_MIRROR_TTL', 300);
+// define('DB_OFFLINE_PROBE_COOLDOWN', 30);

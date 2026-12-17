@@ -25,6 +25,27 @@ if (!defined('DB_USER')) define('DB_USER', (string)(getenv('DB_USER') ?: 'root')
 if (!defined('DB_PASS')) define('DB_PASS', (string)(getenv('DB_PASS') !== false ? getenv('DB_PASS') : ''));
 if (!defined('DB_CHARSET')) define('DB_CHARSET', (string)(getenv('DB_CHARSET') ?: 'utf8mb4'));
 
+/* ------------------------------------------------------------------ *
+ * Dual database (online / offline)
+ *
+ * DB_DRIVER=auto   (default) try MySQL, fall back to local SQLite when the
+ *                  MySQL server cannot be reached. Offline writes are
+ *                  journaled and replayed to MySQL when it comes back.
+ * DB_DRIVER=mysql  MySQL only (old behaviour; fails loudly when offline).
+ * DB_DRIVER=sqlite Local SQLite only.
+ *
+ * DB_SQLITE_PATH   Local offline database (must be writable by PHP).
+ * DB_MYSQL_TIMEOUT Seconds to wait for the MySQL probe before falling back.
+ * DB_MIRROR_TTL    Seconds between MySQL -> SQLite mirror refreshes.
+ * ------------------------------------------------------------------ */
+if (!defined('DB_DRIVER')) define('DB_DRIVER', strtolower((string)(getenv('DB_DRIVER') ?: 'auto')));
+if (!defined('DB_SQLITE_PATH')) define('DB_SQLITE_PATH', (string)(getenv('DB_SQLITE_PATH') ?: BASE_PATH . '/data/hras_offline.sqlite'));
+if (!defined('DB_MYSQL_TIMEOUT')) define('DB_MYSQL_TIMEOUT', max(1, (int)(getenv('DB_MYSQL_TIMEOUT') ?: 2)));
+if (!defined('DB_MIRROR_TTL')) define('DB_MIRROR_TTL', max(0, (int)(getenv('DB_MIRROR_TTL') ?: 300)));
+/* While offline, wait this long before probing MySQL again so every request
+ * does not pay the connection timeout. */
+if (!defined('DB_OFFLINE_PROBE_COOLDOWN')) define('DB_OFFLINE_PROBE_COOLDOWN', max(1, (int)(getenv('DB_OFFLINE_PROBE_COOLDOWN') ?: 30)));
+
 define('DB_DSN', sprintf(
     'mysql:host=%s;port=%s;dbname=%s;charset=%s',
     DB_HOST, DB_PORT, DB_NAME, DB_CHARSET

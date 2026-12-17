@@ -10,7 +10,7 @@
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
 body.fm-body,body.fm-mode{
-  font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
   background:var(--fm-bg);color:var(--fm-ink);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;
 }
 a{color:var(--fm-blue);text-decoration:none}

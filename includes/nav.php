@@ -34,7 +34,13 @@ function all_nav(): array {
   'assignments'  => ['href'=>'/special-assignments.php','label'=>'Special Assignments','min_rank'=>2,
     'icon'=>'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><polyline points="12 11 9 14 12 17 15 14 12 11"/></svg>'],
   'courses'      => ['href'=>'/courses.php','label'=>'Courses / Training','min_rank'=>1,
-    'icon'=>'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 1-4 4v14a3 3 0 0 1 3-3h7z"/></svg>'],
+    'icon'=>'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 1-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+    'children'=>[
+      ['key'=>'courses',          'href'=>'/courses.php',           'label'=>'On Courses'],
+      ['key'=>'course_records',   'href'=>'/course-records.php',    'label'=>'Course Record'],
+      ['key'=>'new_course_record','href'=>'/new-course-record.php', 'label'=>'New Course Record'],
+      ['key'=>'school_management','href'=>'/school-management.php', 'label'=>'School Management'],
+    ]],
   'discipline'   => ['href'=>'/discipline.php','label'=>'Suspension / Discipline','min_rank'=>2,
     'icon'=>'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>'],
   'undeployed'   => ['href'=>'/undeployed.php','label'=>'Undeployed','min_rank'=>3,
@@ -78,6 +84,11 @@ function nav_for_user(array $user): array {
             if ($k === 'directorate' && $role === 'unit_commander') $n['label'] = 'My Unit';
         } elseif ($rank < (int)$n['min_rank']) {
             continue;
+        }
+        if (!empty($n['children'])) {
+            $n['children'] = array_values(array_filter($n['children'], static function (array $c) use ($rank): bool {
+                return $rank >= (int)($c['min_rank'] ?? 1);
+            }));
         }
         $n['key'] = $k;
         $out[$k]  = $n;

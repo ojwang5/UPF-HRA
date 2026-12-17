@@ -6,6 +6,7 @@ require_once __DIR__ . '/../includes/communications.php';
 $user = require_login();
 $page = 'courses';
 $page_title = 'On Course Management';
+$page_css = '/assets/training.css';
 $pdo = db();
 [$scopeW, $scopeP] = scope_where($user, 'e');
 $canWrite = is_hrd_user($user);
@@ -73,14 +74,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $priorCount = (int)$prior->fetchColumn();
 
                 $duration = leave_days_between($_POST['start_date'], $_POST['end_date']);
+                $completedAt = $courseStatus === 'completed' ? date('Y-m-d H:i:s') : null;
                 $pdo->prepare("INSERT INTO on_courses (employee_id,course_name,course_nature,school,place,intake,start_date,end_date,duration_days,sponsor,status,notes,created_by,completed_at)
-                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='completed' THEN NOW() ELSE NULL END)")
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
                     ->execute([$eid, $rawCourse, $natureRaw,
                                trim($_POST['school'] ?? '') ?: null, trim($_POST['place'] ?? '') ?: null,
                                $rawIntake,
                                $_POST['start_date'], $_POST['end_date'], $duration,
                                trim($_POST['sponsor'] ?? '') ?: null, $courseStatus,
-                               trim($_POST['notes'] ?? '') ?: null, $user['id'], $courseStatus]);
+                               trim($_POST['notes'] ?? '') ?: null, $user['id'], $completedAt]);
                 log_activity('Recorded on-course', 'on_course', $rawCourse, 0,
                     personnel_label($empRow).' · '.$duration.' days · '.$courseStatuses[$courseStatus]);
                 flash('msg', $priorCount > 0
@@ -102,18 +104,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('msg', 'Course added to registry.');
             } catch (\PDOException $ex) { flash('err', 'That course already exists in the registry.'); }
         }
-    } elseif ($action === 'add_school') {
-        $sname = trim($_POST['name'] ?? '');
-        $place = trim($_POST['place'] ?? '') ?: null;
-        if ($sname === '') { flash('err', 'Enter a school name.'); }
-        else {
-            try {
-                $pdo->prepare("INSERT INTO training_schools (name, place, created_by) VALUES (?,?,?)")
-                    ->execute([$sname, $place, $user['id']]);
-                log_activity('Added training school', 'training_school', $sname);
-                flash('msg', 'Training school added.');
-            } catch (\PDOException $ex) { flash('err', 'That training school already exists.'); }
-        }
     } elseif ($id && in_array($action, ['update_status','complete','withdraw'], true)) {
         $newStatus = match ($action) {
             'complete' => 'completed',
@@ -133,11 +123,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('err', 'Enter the course intake. Older records without an intake must be updated before saving.');
             } elseif ($courseRow && ($courseRow['status'] !== $newStatus || trim((string)$courseRow['intake']) !== $intake)) {
                 $intakeChanged = trim((string)$courseRow['intake']) !== $intake;
+                $completedAt = $newStatus === 'completed' ? date('Y-m-d H:i:s') : null;
                 $pdo->prepare("UPDATE on_courses
-                               SET status=?, intake=?,
-                                   completed_at=CASE WHEN ?='completed' THEN COALESCE(completed_at, NOW()) ELSE NULL END
+                               SET status=?, intake=?, completed_at=CASE WHEN ?='completed' THEN COALESCE(completed_at, ?) ELSE NULL END
                                WHERE id=?")
-                    ->execute([$newStatus, $intake, $newStatus, $id]);
+                    ->execute([$newStatus, $intake, $newStatus, $completedAt, $id]);
                 log_activity('Updated course status', 'on_course', $courseRow['course_name'], $id,
                     $courseRow['service_no'].' '.$courseRow['full_name'].': '.$courseRow['status'].' -> '.$newStatus
                     .($intakeChanged ? '; intake: '.($courseRow['intake'] ?: 'not recorded').' -> '.$intake : ''));
@@ -274,11 +264,19 @@ function oc_pill(string $s): string {
 
 include __DIR__ . '/../includes/header.php';
 ?>
+<nav class="course-module-nav" aria-label="Course and training modules">
+  <a class="active" href="/courses.php" aria-current="page">On Courses</a>
+  <a href="/course-records.php">Course Records</a>
+  <?php if ($canWrite): ?><a href="/new-course-record.php">New Course Record</a><?php endif; ?>
+  <?php if ($canWrite): ?><a href="/school-management.php">School Management</a><?php endif; ?>
+</nav>
 <div class="page-header">
   <div><h1>On Course Management</h1>
     <div class="desc">HRD training registry · <?= $statusCounts['ongoing'] ?> ongoing · <?= $statusCounts['pending'] ?> pending · <?= $statusCounts['halted'] ?> halted · <?= $statusCounts['completed'] ?> completed</div></div>
   <div class="action-bar">
     <span class="badge <?= $canWrite ? 'badge-present' : 'badge-leave' ?>"><?= $canWrite ? 'HRD — can manage' : 'View only' ?></span>
+    <a class="btn-icon bi-secondary" href="/course-records.php" title="Course intake records" style="width:auto;padding:0 12px">Course Records</a>
+    <a class="btn-icon bi-secondary" href="/school-management.php" title="Training school management" style="width:auto;padding:0 12px">School Management</a>
     <a class="btn-icon bi-secondary" href="/records-export.php?module=courses" title="Export courses to CSV"><?= ICO_DL ?></a>
     <?php if ($canWrite): ?>
     <a class="btn-icon bi-secondary" href="/records-import.php?module=courses" title="Bulk import courses (CSV)"><?= ICO_GEN ?></a>
@@ -527,9 +525,8 @@ include __DIR__ . '/../includes/header.php';
   </div>
 </div>
 
-<!-- ════════════════════════════ COURSE & SCHOOL REGISTRIES ════════════════════════════ -->
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:16px">
-  <div class="card">
+<!-- ════════════════════════════ COURSE REGISTRY ════════════════════════════ -->
+<div class="card" style="margin-bottom:16px">
     <div class="chr">
       <h3>Course Registry <span class="badge badge-admin"><?= count($courseReg) ?></span></h3>
     </div>
@@ -553,30 +550,6 @@ include __DIR__ . '/../includes/header.php';
       <button class="btn-icon bi-gold" type="submit" title="Add course"><?= ICO_PLUS ?></button>
     </form>
     <?php endif; ?>
-  </div>
-
-  <div class="card">
-    <div class="chr">
-      <h3>Training Schools <span class="badge badge-admin"><?= count($schoolReg) ?></span></h3>
-    </div>
-    <p class="muted" style="margin:0 0 10px;font-size:12px">Register Training schools/centers here.</p>
-    <?php if ($schoolReg): ?>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
-      <?php foreach ($schoolReg as $sc): ?>
-      <span class="badge badge-leave_approved" title="<?= e((string)($sc['place']??'')) ?>"><?= e($sc['name']) ?><?= $sc['place']?' <span class="muted">· '.e($sc['place']).'</span>':'' ?></span>
-      <?php endforeach; ?>
-    </div>
-    <?php else: ?><p class="muted" style="font-size:12px">No training schools yet — add the first one below.</p><?php endif; ?>
-    <?php if ($canWrite): ?>
-    <form method="post" class="form-row" style="margin:0">
-  <?= csrf_field() ?>
-      <input type="hidden" name="action" value="add_school">
-      <div class="form-group" style="flex:2"><label>School / Institution</label><input type="text" name="name" required placeholder="e.g. Police Training School Kabalye"></div>
-      <div class="form-group"><label>Place</label><input type="text" name="place" placeholder="e.g. Masindi"></div>
-      <button class="btn-icon bi-gold" type="submit" title="Add school"><?= ICO_PLUS ?></button>
-    </form>
-    <?php endif; ?>
-  </div>
 </div>
 
 <!-- ════════════════════════════ COMPLETED COURSE RECORDS ════════════════════════════ -->

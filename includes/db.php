@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/db_adapter.php';
 
 /**
  * MySQL / MariaDB database layer.
@@ -12,32 +13,110 @@ require_once __DIR__ . '/config.php';
  * To move an existing data/mdd.sqlite into MySQL, run:
  *   php tools/import_sqlite.php
  */
-const HRAS_SCHEMA_VERSION = 25;
+const HRAS_SCHEMA_VERSION = 27;
 
+/**
+ * Pick the database for this request.
+ *
+ * DB_DRIVER=auto tries MySQL first; when the server is down it transparently
+ * opens the local SQLite file. db_online_maintenance() replays any offline
+ * journal and refreshes the local mirror when connectivity returns.
+ */
 function db_connect(): PDO {
-    $pdo = new PDO(DB_DSN, DB_USER, DB_PASS, [
-        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        // Emulated prepares are the most compatible setting across the MySQL
-        // and MariaDB versions bundled with XAMPP (notably INTERVAL ? MINUTE).
-        // LIMIT/OFFSET are always interpolated as validated integers instead.
-        PDO::ATTR_EMULATE_PREPARES   => true,
-    ]);
-    return $pdo;
+    $mode = defined('DB_DRIVER') ? DB_DRIVER : 'auto';
+    if ($mode === 'sqlite') return db_connect_sqlite();
+
+    // If we already know MySQL is down, use the local file for a short
+    // cooldown instead of paying the connect timeout on every request.
+    if ($mode === 'auto' && db_was_offline() && !db_probe_due()) {
+        return db_connect_sqlite();
+    }
+
+    try {
+        $pdo = db_connect_mysql();
+        if ($mode === 'auto') db_online_maintenance($pdo);
+        return $pdo;
+    } catch (Throwable $e) {
+        if ($mode === 'mysql') throw $e;
+        db_mark_probe();
+        return db_connect_sqlite();
+    }
 }
 
 function db(): PDO {
     static $pdo = null;
     if ($pdo === null) {
         $pdo = db_connect();
-        init_schema($pdo);
-        migrate($pdo);
-        ensure_triggers($pdo);
+        $GLOBALS['hras_pdo'] = $pdo;
+        // Schema creation/seeding is not an offline user change; never journal it.
+        $suppress = $pdo instanceof HRAS_PDO;
+        if ($suppress) $pdo->hrasSuppressJournal(true);
+        try {
+            // A current schema is the common case. Checking the version is one
+            // round trip; the full CREATE TABLE/introspection pass is dozens of
+            // queries and was delaying every login.
+            db_prepare_schema($pdo);
+        } finally {
+            if ($suppress) $pdo->hrasSuppressJournal(false);
+        }
     }
     return $pdo;
 }
 
 /* ─── Schema ───────────────────────────────────────────────────────────── */
+
+/**
+ * Cheap check for an already-installed schema. The full create/migrate pass
+ * only runs on a fresh or outdated database, not on every sign-in.
+ */
+function db_schema_current(PDO $pdo): bool {
+    if (!isset($GLOBALS['hras_schema_current']) || !is_array($GLOBALS['hras_schema_current'])) {
+        $GLOBALS['hras_schema_current'] = [];
+    }
+    $key = spl_object_id($pdo);
+    if (array_key_exists($key, $GLOBALS['hras_schema_current'])) {
+        return $GLOBALS['hras_schema_current'][$key];
+    }
+
+    try {
+        $v = (int)$pdo->query("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")->fetchColumn();
+        if ($v < HRAS_SCHEMA_VERSION) return $GLOBALS['hras_schema_current'][$key] = false;
+        // Confirm the core login table still exists without running all DDL.
+        $pdo->query("SELECT 1 FROM users LIMIT 1")->fetchColumn();
+        return $GLOBALS['hras_schema_current'][$key] = true;
+    } catch (Throwable $e) {
+        return $GLOBALS['hras_schema_current'][$key] = false;
+    }
+}
+
+function db_mark_schema_current(PDO $pdo): void {
+    if (!isset($GLOBALS['hras_schema_current']) || !is_array($GLOBALS['hras_schema_current'])) {
+        $GLOBALS['hras_schema_current'] = [];
+    }
+    $GLOBALS['hras_schema_current'][spl_object_id($pdo)] = true;
+}
+
+/**
+ * Install or upgrade the schema only when needed. On SQLite the whole setup is
+ * one transaction; otherwise each CREATE TABLE commits separately and a fresh
+ * offline database can take ten seconds to become usable.
+ */
+function db_prepare_schema(PDO $pdo, bool $seed = true): void {
+    if (db_schema_current($pdo)) return;
+
+    $sqliteTx = db_is_sqlite($pdo) && !$pdo->inTransaction();
+    if ($sqliteTx) $pdo->beginTransaction();
+    try {
+        init_schema($pdo, $seed);
+        migrate($pdo);
+        ensure_triggers($pdo);
+        if ($sqliteTx) $pdo->commit();
+        db_mark_schema_current($pdo);
+    } catch (Throwable $e) {
+        if ($sqliteTx && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
 
 /**
  * Final MySQL schema. Kept as one list so a fresh XAMPP install and the SQLite
@@ -502,6 +581,90 @@ function schema_statements(): array {
             CONSTRAINT fk_training_schools_creator FOREIGN KEY (created_by) REFERENCES users(id)
         ) $engine",
 
+        /* ── Course records, school management & intake snapshots ── */
+        "CREATE TABLE IF NOT EXISTS course_records (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            code VARCHAR(64) NULL,
+            course_id INT UNSIGNED NULL,
+            course_name VARCHAR(191) NOT NULL,
+            course_nature VARCHAR(64) NOT NULL DEFAULT 'Professional',
+            school_id INT UNSIGNED NULL,
+            school VARCHAR(191) NOT NULL,
+            place VARCHAR(255) NULL,
+            intake VARCHAR(191) NOT NULL,
+            directorate_id INT UNSIGNED NULL,
+            directorate VARCHAR(191) NULL,
+            start_date VARCHAR(10) NOT NULL,
+            end_date VARCHAR(10) NOT NULL,
+            duration_days INT NULL,
+            sponsor VARCHAR(255) NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'pending',
+            notes TEXT NULL,
+            created_by INT UNSIGNED NULL,
+            updated_by INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NULL,
+            UNIQUE KEY uq_course_records_code (code),
+            KEY idx_course_records_lookup (course_name, intake, school),
+            KEY idx_course_records_dates (start_date, end_date),
+            CONSTRAINT chk_course_records_status CHECK (status IN ('pending','ongoing','halted','completed')),
+            CONSTRAINT fk_course_records_course FOREIGN KEY (course_id) REFERENCES courses(id),
+            CONSTRAINT fk_course_records_school FOREIGN KEY (school_id) REFERENCES training_schools(id),
+            CONSTRAINT fk_course_records_directorate FOREIGN KEY (directorate_id) REFERENCES directorates(id),
+            CONSTRAINT fk_course_records_creator FOREIGN KEY (created_by) REFERENCES users(id),
+            CONSTRAINT fk_course_records_updater FOREIGN KEY (updated_by) REFERENCES users(id)
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS course_record_units (
+            course_record_id INT UNSIGNED NOT NULL,
+            unit_id INT UNSIGNED NULL,
+            unit_name VARCHAR(255) NOT NULL,
+            PRIMARY KEY (course_record_id, unit_name),
+            KEY idx_course_record_units_unit (unit_id),
+            CONSTRAINT fk_course_record_units_record FOREIGN KEY (course_record_id) REFERENCES course_records(id) ON DELETE CASCADE,
+            CONSTRAINT fk_course_record_units_unit FOREIGN KEY (unit_id) REFERENCES units(id)
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS training_school_staff (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            school_id INT UNSIGNED NOT NULL,
+            role VARCHAR(64) NOT NULL,
+            employee_id INT UNSIGNED NULL,
+            name VARCHAR(191) NOT NULL,
+            rank VARCHAR(64) NULL,
+            position VARCHAR(191) NULL,
+            phone VARCHAR(64) NULL,
+            email VARCHAR(191) NULL,
+            start_date VARCHAR(10) NULL,
+            end_date VARCHAR(10) NULL,
+            notes TEXT NULL,
+            active TINYINT NOT NULL DEFAULT 1,
+            created_by INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_training_school_staff_school_role (school_id, role),
+            CONSTRAINT chk_training_school_staff_role CHECK (role IN
+                ('commandant','chief_instructor','course_coordinator','admin','school_accountant','trainer','other')),
+            CONSTRAINT fk_training_school_staff_school FOREIGN KEY (school_id) REFERENCES training_schools(id) ON DELETE CASCADE,
+            CONSTRAINT fk_training_school_staff_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE SET NULL,
+            CONSTRAINT fk_training_school_staff_creator FOREIGN KEY (created_by) REFERENCES users(id)
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS course_record_management (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            course_record_id INT UNSIGNED NOT NULL,
+            school_id INT UNSIGNED NULL,
+            role VARCHAR(64) NOT NULL,
+            employee_id INT UNSIGNED NULL,
+            name VARCHAR(191) NOT NULL,
+            rank VARCHAR(64) NULL,
+            position VARCHAR(191) NULL,
+            start_date VARCHAR(10) NULL,
+            end_date VARCHAR(10) NULL,
+            captured_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_course_record_management_record (course_record_id),
+            CONSTRAINT fk_course_record_management_record FOREIGN KEY (course_record_id) REFERENCES course_records(id) ON DELETE CASCADE
+        ) $engine",
+
         /* ── Notifications, messaging & audit ── */
         "CREATE TABLE IF NOT EXISTS notifications (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -646,7 +809,7 @@ function schema_statements(): array {
 /** Create all tables; seed demo data only on a brand-new database. */
 function init_schema(PDO $pdo, bool $seed = true): void {
     foreach (schema_statements() as $sql) {
-        $pdo->exec($sql);
+        foreach (db_ddl_statements($pdo, $sql) as $ddl) $pdo->exec($ddl);
     }
     if ($seed && (int)$pdo->query("SELECT COUNT(*) FROM regions")->fetchColumn() === 0) {
         seed_data($pdo);
@@ -656,11 +819,33 @@ function init_schema(PDO $pdo, bool $seed = true): void {
 /** Logical schema version (the historical SQLite user_version is retired). */
 function migrate(PDO $pdo): void {
     $v = (int)$pdo->query("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")->fetchColumn();
+    $sqlite = db_is_sqlite($pdo);
 
-    /* v24 — responsibility master data linked to transfers. CREATE TABLE IF
+    /* v24 - responsibility master data linked to transfers. CREATE TABLE IF
        NOT EXISTS creates the master table on every request, but an existing
        transfers table still needs the new column, index and foreign key. */
-    $exists = function (string $sql, array $params = []) use ($pdo): bool {
+    $exists = function (string $sql, array $params = []) use ($pdo, $sqlite): bool {
+        if ($sqlite) {
+            if (preg_match("/TABLE_NAME\s*=\s*'([^']+)'/", $sql, $m)) {
+                $table = $m[1];
+                try {
+                    if (stripos($sql, 'COLUMN_NAME') !== false && preg_match("/COLUMN_NAME\s*=\s*'([^']+)'/", $sql, $c)) {
+                        $st = $pdo->prepare("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?");
+                        $st->execute([$table, $c[1]]);
+                        return (int)$st->fetchColumn() > 0;
+                    }
+                    if (stripos($sql, 'INDEX_NAME') !== false && preg_match("/INDEX_NAME\s*=\s*'([^']+)'/", $sql, $i)) {
+                        $st = $pdo->prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?");
+                        $st->execute([$i[1]]);
+                        return (int)$st->fetchColumn() > 0;
+                    }
+                    if (stripos($sql, 'CONSTRAINT_NAME') !== false) {
+                        return true; // SQLite cannot add FK constraints in place
+                    }
+                } catch (\Throwable $e) { return true; }
+            }
+            return true;
+        }
         try {
             $st = $pdo->prepare($sql);
             $st->execute($params);
@@ -672,22 +857,28 @@ function migrate(PDO $pdo): void {
     if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND COLUMN_NAME='responsibility_id'")) {
         try {
-            $pdo->exec("ALTER TABLE transfers ADD COLUMN responsibility_id INT UNSIGNED NULL AFTER reason");
+            $pdo->exec($sqlite
+                ? "ALTER TABLE transfers ADD COLUMN responsibility_id INTEGER NULL"
+                : "ALTER TABLE transfers ADD COLUMN responsibility_id INT UNSIGNED NULL AFTER reason");
         } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
     }
     if (!$exists("SELECT COUNT(*) FROM information_schema.STATISTICS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND INDEX_NAME='idx_transfers_responsibility'")) {
         try {
-            $pdo->exec("ALTER TABLE transfers ADD KEY idx_transfers_responsibility (responsibility_id)");
+            $pdo->exec($sqlite
+                ? "CREATE INDEX IF NOT EXISTS idx_transfers_responsibility ON transfers (responsibility_id)"
+                : "ALTER TABLE transfers ADD KEY idx_transfers_responsibility (responsibility_id)");
         } catch (\Throwable $e) { /* index may already exist or DDL is restricted */ }
     }
     if (!$exists("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
                   WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='transfers'
                     AND CONSTRAINT_NAME='fk_transfers_responsibility'")) {
-        try {
-            $pdo->exec("ALTER TABLE transfers ADD CONSTRAINT fk_transfers_responsibility
-                        FOREIGN KEY (responsibility_id) REFERENCES responsibilities(id)");
-        } catch (\Throwable $e) { /* constraint may already exist or DDL is restricted */ }
+        if (!$sqlite) {
+            try {
+                $pdo->exec("ALTER TABLE transfers ADD CONSTRAINT fk_transfers_responsibility
+                            FOREIGN KEY (responsibility_id) REFERENCES responsibilities(id)");
+            } catch (\Throwable $e) { /* constraint may already exist or DDL is restricted */ }
+        }
     }
 
     /* Existing installations created before v24 have an empty master list.
@@ -702,27 +893,64 @@ function migrate(PDO $pdo): void {
         }
     } catch (\Throwable $e) { /* seeding must never block the application */ }
 
-    /* v25 — transfer reporting compliance. Executed transfers give the officer
+    /* v25 - transfer reporting compliance. Executed transfers give the officer
        14 days to report; after that the watch marks the officer AWOL and warns
        the destination commanders. Existing installations need the two columns
        and the supporting index added in place. */
     if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND COLUMN_NAME='awol_at'")) {
         try {
-            $pdo->exec("ALTER TABLE transfers ADD COLUMN awol_at DATETIME NULL AFTER report_notes");
+            $pdo->exec($sqlite
+                ? "ALTER TABLE transfers ADD COLUMN awol_at DATETIME NULL"
+                : "ALTER TABLE transfers ADD COLUMN awol_at DATETIME NULL AFTER report_notes");
         } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
     }
     if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND COLUMN_NAME='awol_reason'")) {
         try {
-            $pdo->exec("ALTER TABLE transfers ADD COLUMN awol_reason VARCHAR(255) NULL AFTER awol_at");
+            $pdo->exec($sqlite
+                ? "ALTER TABLE transfers ADD COLUMN awol_reason VARCHAR(255) NULL"
+                : "ALTER TABLE transfers ADD COLUMN awol_reason VARCHAR(255) NULL AFTER awol_at");
         } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
     }
     if (!$exists("SELECT COUNT(*) FROM information_schema.STATISTICS
                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transfers' AND INDEX_NAME='idx_transfers_reporting'")) {
         try {
-            $pdo->exec("ALTER TABLE transfers ADD KEY idx_transfers_reporting (status, report_status, movement_type)");
+            $pdo->exec($sqlite
+                ? "CREATE INDEX IF NOT EXISTS idx_transfers_reporting ON transfers (status, report_status, movement_type)"
+                : "ALTER TABLE transfers ADD KEY idx_transfers_reporting (status, report_status, movement_type)");
         } catch (\Throwable $e) { /* index may already exist or DDL is restricted */ }
+    }
+
+    /* v26 - Course records. Officer enrolments may now point at a course-level
+       record; the link is deliberately nullable so legacy enrolments keep
+       working. The course record itself owns the frozen intake management. */
+    if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
+                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='on_courses' AND COLUMN_NAME='course_record_id'")) {
+        try {
+            $pdo->exec($sqlite
+                ? "ALTER TABLE on_courses ADD COLUMN course_record_id INTEGER NULL"
+                : "ALTER TABLE on_courses ADD COLUMN course_record_id INT UNSIGNED NULL AFTER intake");
+        } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
+    }
+    if (!$exists("SELECT COUNT(*) FROM information_schema.STATISTICS
+                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='on_courses' AND INDEX_NAME='idx_on_courses_record'")) {
+        try {
+            $pdo->exec($sqlite
+                ? "CREATE INDEX IF NOT EXISTS idx_on_courses_record ON on_courses (course_record_id)"
+                : "ALTER TABLE on_courses ADD KEY idx_on_courses_record (course_record_id)");
+        } catch (\Throwable $e) { /* index may already exist or DDL is restricted */ }
+    }
+
+    /* v27 - School management roles need a free-text position for the
+       "other" level and for local titles that do not fit a fixed role. */
+    if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
+                   WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='training_school_staff' AND COLUMN_NAME='position'")) {
+        try {
+            $pdo->exec($sqlite
+                ? "ALTER TABLE training_school_staff ADD COLUMN position VARCHAR(191) NULL"
+                : "ALTER TABLE training_school_staff ADD COLUMN position VARCHAR(191) NULL AFTER rank");
+        } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
     }
 
     if ($v < HRAS_SCHEMA_VERSION) {
@@ -731,8 +959,26 @@ function migrate(PDO $pdo): void {
     }
 }
 
-/** MySQL equivalent of the SQLite v22 intake guard (MySQL has no IF NOT EXISTS for triggers). */
+/** Intake guard for on_courses (works on MySQL and SQLite). */
 function ensure_triggers(PDO $pdo): void {
+    if (db_is_sqlite($pdo)) {
+        foreach (['insert' => 'BEFORE INSERT', 'update' => 'BEFORE UPDATE'] as $kind => $when) {
+            $name = 'trg_on_courses_intake_' . $kind;
+            try {
+                $st = $pdo->prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name=?");
+                $st->execute([$name]);
+                if ((int)$st->fetchColumn()) continue;
+                $pdo->exec("CREATE TRIGGER {$name}
+                    {$when} ON on_courses FOR EACH ROW
+                    BEGIN
+                        SELECT RAISE(ABORT, 'Course intake is required')
+                        WHERE NEW.intake IS NULL OR TRIM(NEW.intake) = '';
+                    END");
+            } catch (\Throwable $e) { /* trigger creation is best effort */ }
+        }
+        return;
+    }
+
     $existing = $pdo->prepare("SELECT COUNT(*) FROM information_schema.TRIGGERS
                                WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = ?");
 

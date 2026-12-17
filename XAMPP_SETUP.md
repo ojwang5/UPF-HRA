@@ -1,21 +1,28 @@
-# Running HRAS on XAMPP / Apache (MySQL or MariaDB)
+# Running HRAS on XAMPP / Apache (MySQL + SQLite offline mode)
 
-The application no longer uses `data/mdd.sqlite` at runtime. It connects to a
-MySQL/MariaDB server through PDO, with defaults that match a standard XAMPP
-install:
+HRAS normally connects to MySQL/MariaDB through PDO. It also keeps a local
+SQLite copy so the application continues to work when MySQL is unavailable;
+offline changes are replayed to MySQL automatically when it reconnects.
+Defaults match a standard XAMPP install:
 
 | Setting | Default | Where to override |
 |---|---|---|
+| DB mode | `auto` | `DB_DRIVER` (`auto`, `mysql`, `sqlite`) |
 | Host | `127.0.0.1` | `DB_HOST` |
 | Port | `3306` | `DB_PORT` |
 | Database | `hras` | `DB_NAME` |
 | User | `root` | `DB_USER` |
 | Password | *(blank)* | `DB_PASS` |
 | Charset | `utf8mb4` | `DB_CHARSET` |
+| Offline file | `data/hras_offline.sqlite` | `DB_SQLITE_PATH` |
+| MySQL probe timeout | `2` seconds | `DB_MYSQL_TIMEOUT` |
+| Mirror refresh interval | `300` seconds | `DB_MIRROR_TTL` |
+| Offline probe cooldown | `30` seconds | `DB_OFFLINE_PROBE_COOLDOWN` |
 
 Overrides can be set in `includes/config.local.php` (copy
 `includes/config.local.php.example`), or as environment variables / Apache
-`SetEnv` directives.
+`SetEnv` directives. The legacy `data/mdd.sqlite` is an import source only;
+runtime offline data lives in `data/hras_offline.sqlite`.
 
 > In this installation XAMPP is at `C:\Users\user\Desktop\Xampp`. Paths below
 > use `<XAMPP>` as a placeholder — substitute your actual XAMPP folder.
@@ -94,6 +101,26 @@ copy includes\config.local.php.example includes\config.local.php
 Edit `includes/config.local.php` with the real values. This file is
 git-ignored, so it will not be committed.
 
+### Online / offline behaviour
+
+With the default `DB_DRIVER=auto`, HRAS probes MySQL when online. If it is
+reachable, HRAS uses MySQL and periodically refreshes
+`data/hras_offline.sqlite` from it. If MySQL is down, the same request uses the
+local SQLite file instead and shows an **Offline** badge in the header.
+Writes made while offline are journalled; on the first successful MySQL
+connection afterwards they are replayed in order and the local mirror is
+refreshed.
+
+Sync work is kept out of the sign-in path: replay and mirror refresh run on the
+first authenticated request after reconnecting, not while the login page loads.
+While MySQL is known to be down, re-probing is paused for
+`DB_OFFLINE_PROBE_COOLDOWN` seconds so offline pages stay fast. Set
+`DB_DRIVER=mysql` to disable the fallback, or `DB_DRIVER=sqlite` to run a
+standalone offline installation.
+
+The offline file must be writable by the PHP process. Delete it to rebuild the
+offline copy from MySQL on the next successful connection.
+
 Alternatively set environment variables in the virtual host:
 
 ```apache
@@ -102,6 +129,8 @@ SetEnv DB_PORT "3306"
 SetEnv DB_NAME "hras"
 SetEnv DB_USER "hras_user"
 SetEnv DB_PASS "secret"
+SetEnv DB_DRIVER "auto"
+SetEnv DB_SQLITE_PATH "C:/path/to/hras/data/hras_offline.sqlite"
 ```
 
 Restart Apache after changing `httpd-vhosts.conf`.
@@ -198,7 +227,7 @@ entrypoint, and creates the schema on first request. Credentials are read from
 | Symptom | Fix |
 |---|---|
 | `could not find driver` | Enable `php_pdo_mysql` in XAMPP's `php.ini` and restart Apache. |
-| `SQLSTATE[HY000] [2002] No connection could be made... actively refused` | MySQL is not running. Start it in the XAMPP control panel and confirm port 3306 is listening. |
+| `SQLSTATE[HY000] [2002] No connection could be made... actively refused` | MySQL is not running. With `DB_DRIVER=auto` HRAS keeps working from `data/hras_offline.sqlite`; start MySQL in XAMPP to sync back. Use `DB_DRIVER=mysql` if you want the old hard failure. |
 | MySQL starts then stops with `Incorrect file format 'db'` | The XAMPP `mysql` system database is corrupt. Rebuild it (for example with `mysql_install_db.exe`) while backing up `<XAMPP>\mysql\data\mysql`; user databases can be left in place. |
 | `Access denied for user 'root'@'localhost'` | Create `includes/config.local.php` with the correct `DB_USER` / `DB_PASS`. |
 | `#1046 - No database selected` | Regenerate `data/mdd.sql` with `php tools/export_sqlite_to_sql.php`; the dump now creates and `USE`s `hras` itself. |

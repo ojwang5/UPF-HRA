@@ -106,6 +106,9 @@ document.addEventListener('DOMContentLoaded', function () {
     <?php if (!empty($fm_mode['badge'])): ?>
       <span class="mode-badge<?= !empty($fm_mode['elevated']) ? ' active' : '' ?>"><?= e($fm_mode['badge']) ?></span>
     <?php endif; ?>
+    <?php if (function_exists('db_was_offline') && db_was_offline()): ?>
+      <span class="mode-badge" title="MySQL is unavailable. Working from the local SQLite database; changes sync when it reconnects.">Offline</span>
+    <?php endif; ?>
     <?php if ($user): ?>
       <a href="/notifications.php" class="bell" title="Notifications">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -157,12 +160,29 @@ document.addEventListener('DOMContentLoaded', function () {
 
     <?php foreach ($nav_sections as $sec): ?>
       <div class="nav-label"><?= e($sec['section']) ?></div>
-      <?php foreach ($sec['items'] as $n): ?>
-        <a href="<?= $n['href'] ?>" class="nav-entry<?= $page===$n['key']?' active':'' ?><?= $n['key']==='file_mode'?' nav-entry-file':'' ?>"
-           title="<?= e($n['title'] ?? $n['label']) ?>"<?= $page===$n['key'] ? ' aria-current="page"' : '' ?>>
+      <?php foreach ($sec['items'] as $n):
+        $childKeys = array_column($n['children'] ?? [], 'key');
+        $parentActive = $page === ($n['key'] ?? '') || in_array($page, $childKeys, true);
+      ?>
+        <?php if (!empty($n['children'])): ?>
+        <details class="nav-group<?= $parentActive?' is-active':'' ?>"<?= $parentActive?' open':'' ?>>
+          <summary class="nav-entry<?= $parentActive?' active':'' ?>" title="<?= e($n['title'] ?? $n['label']) ?>">
+            <?= $n['icon'] ?><span class="nav-label-text"><?= e($n['label']) ?></span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </summary>
+          <div class="nav-children">
+            <?php foreach ($n['children'] as $c): ?>
+              <a href="<?= $c['href'] ?>" class="nav-child<?= $page===$c['key']?' active':'' ?>"<?= $page===$c['key']?' aria-current="page"':'' ?>><?= e($c['label']) ?></a>
+            <?php endforeach; ?>
+          </div>
+        </details>
+        <?php else: ?>
+        <a href="<?= $n['href'] ?>" class="nav-entry<?= $parentActive?' active':'' ?><?= ($n['key'] ?? '')==='file_mode'?' nav-entry-file':'' ?>"
+           title="<?= e($n['title'] ?? $n['label']) ?>"<?= $page===($n['key'] ?? '') ? ' aria-current="page"' : '' ?>>
         <?= $n['icon'] ?><span class="nav-label-text"><?= e($n['label']) ?></span>
-        <?php if ($n['key']==='notifications' && $unreadCount>0): ?><span class="nav-badge"><?= $unreadCount ?></span><?php endif; ?>
+        <?php if (($n['key'] ?? '')==='notifications' && $unreadCount>0): ?><span class="nav-badge"><?= $unreadCount ?></span><?php endif; ?>
       </a>
+       <?php endif; ?>
       <?php endforeach; ?>
     <?php endforeach; ?>
 
