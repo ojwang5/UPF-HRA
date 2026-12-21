@@ -143,12 +143,13 @@ function fm_store_document(array $file, array $in, array $user): array {
         $verStmt->execute([$fileId, $category]);
         $version = (int)$verStmt->fetchColumn();
 
+        $documentUid = fm_new_document_uid();
         $st = $pdo->prepare("INSERT INTO fm_documents
-            (file_id,category,title,description,version,original_name,stored_name,mime_type,size_bytes,sha256,iv,
+            (document_uid,file_id,category,title,description,version,original_name,stored_name,mime_type,size_bytes,sha256,iv,
              is_current,supersedes_id,uploaded_by,uploaded_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,NOW())");
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,NOW())");
         $st->execute([
-            $fileId, $category, $title, trim((string)($in['description'] ?? '')) ?: null, $version,
+            $documentUid, $fileId, $category, $title, trim((string)($in['description'] ?? '')) ?: null, $version,
             mb_substr((string)$file['name'], 0, 250), $stored, $check['mime'], (int)$file['size'],
             hash('sha256', $raw), bin2hex($iv), $previousId ?: null, (int)$user['id'],
         ]);
@@ -162,6 +163,16 @@ function fm_store_document(array $file, array $in, array $user): array {
     fm_file_event($fileId, 'document_uploaded', $title . ' (v' . $version . ')', $stored);
     fm_audit('Document uploaded', 'document', $docId, $title, 'File #' . $fileRow['file_no'] . ' · version ' . $version);
     return ['ok' => true, 'id' => $docId];
+}
+
+/** Total documents ever added to a file (all versions), plus current count. */
+function fm_document_counts(int $fileId): array {
+    $st = db()->prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN is_current=1 THEN 1 ELSE 0 END) AS current_count
+                         FROM fm_documents WHERE file_id=?');
+    $st->execute([$fileId]);
+    $row = $st->fetch();
+    $st->closeCursor();
+    return ['total' => (int)($row['total'] ?? 0), 'current' => (int)($row['current_count'] ?? 0)];
 }
 
 function fm_documents_for(int $fileId, bool $currentOnly = false): array {

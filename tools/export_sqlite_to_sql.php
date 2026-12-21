@@ -123,7 +123,8 @@ $tables = [
     'regions','divisions','stations','posts','directorates','units','users','employees',
     'daily_status','reports','report_actions','leave_requests','leave_types','leave_extensions',
     'leave_adjustments','leave_sms_log','transfers','special_assignments','on_courses',
-    'discipline_cases','undeployments','courses','training_schools','notifications',
+    'discipline_cases','undeployments','courses','training_schools',
+    'course_records','course_record_units','training_school_staff','course_record_management','notifications',
     'notification_reads','notification_deletions','communications','comm_messages',
     'comm_attachments','comm_reads','activity_log','settings','assistant_messages','login_attempts',
 ];

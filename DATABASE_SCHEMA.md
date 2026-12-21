@@ -3,7 +3,7 @@
 **Engine:** MySQL / MariaDB (InnoDB, `utf8mb4_unicode_ci`, foreign keys enforced)
 **Database:** `hras` by default (configurable through `DB_*` in `includes/config.php` / `config.local.php`)
 **Schema source of truth:** `includes/db.php` — one final MySQL DDL list in `schema_statements()`
-**Current schema version:** 24 (tracked in `schema_migrations`)
+**Current schema version:** 26 (tracked in `schema_migrations`)
 **Legacy data:** `data/mdd.sqlite` was converted to the importable MySQL dump `data/mdd.sql`; regenerate it with `php tools/export_sqlite_to_sql.php` (see `XAMPP_SETUP.md`)
 
 ---
@@ -462,6 +462,57 @@ Super-Admin-maintained master data selected on new transfers.
 
 > `on_courses.course_name` / `school` are *logical* references to the `courses` / `training_schools` registries.
 
+#### `course_records` (course-level registry, v26)
+| Column | Type | Constraints |
+|---|---|---|
+| id | INT UNSIGNED | PK AUTO_INCREMENT |
+| code | VARCHAR(64) | UNIQUE — generated `CR<year><id>` when blank |
+| course_id | INT UNSIGNED | FK → `courses.id` |
+| course_name | TEXT | NOT NULL — snapshot of course name |
+| course_nature | TEXT | NOT NULL DEFAULT `'Professional'` |
+| school_id | INT UNSIGNED | FK → `training_schools.id` |
+| school | TEXT | NOT NULL — snapshot of school name |
+| place | TEXT | |
+| intake | TEXT | NOT NULL — intake / cohort |
+| directorate_id | INT UNSIGNED | FK → `directorates.id` |
+| directorate | TEXT | Snapshot of directorate name |
+| start_date / end_date | TEXT | NOT NULL, `YYYY-MM-DD` |
+| duration_days | INT | |
+| sponsor, status, notes | TEXT | status CHECK (`pending`,`ongoing`,`halted`,`completed`) |
+| created_by / updated_by | INT UNSIGNED | FK → `users.id` |
+| created_at / updated_at | DATETIME | Defaults `CURRENT_TIMESTAMP` |
+
+#### `course_record_units` (v26)
+| Column | Type | Constraints |
+|---|---|---|
+| course_record_id | INT UNSIGNED | PK part, FK → `course_records.id` **ON DELETE CASCADE** |
+| unit_id | INT UNSIGNED | FK → `units.id` (nullable for unregistered units) |
+| unit_name | TEXT | NOT NULL — PK part, snapshot name |
+
+#### `training_school_staff` (management bodies, v26)
+| Column | Type | Constraints |
+|---|---|---|
+| id | INT UNSIGNED | PK AUTO_INCREMENT |
+| school_id | INT UNSIGNED | NOT NULL, FK → `training_schools.id` **ON DELETE CASCADE** |
+| role | TEXT | NOT NULL, CHECK (`commandant`,`chief_instructor`,`course_coordinator`,`admin`,`school_accountant`,`trainer`,`other`) |
+| employee_id | INT UNSIGNED | FK → `employees.id` **ON DELETE SET NULL** |
+| name, rank, phone, email | TEXT | Snapshot / contact details |
+| start_date / end_date | TEXT | Effective period; blank date means open-ended |
+| active | TINYINT | DEFAULT `1` |
+| created_by / created_at | INT / DATETIME | FK → `users.id` |
+
+#### `course_record_management` (immutable intake snapshot, v26)
+| Column | Type | Constraints |
+|---|---|---|
+| id | INT UNSIGNED | PK AUTO_INCREMENT |
+| course_record_id | INT UNSIGNED | NOT NULL, FK → `course_records.id` **ON DELETE CASCADE** |
+| school_id | INT UNSIGNED | Registry school at capture time |
+| role, name, rank, position | TEXT | Management role and person as captured |
+| start_date / end_date | TEXT | Effective dates copied from the roster |
+| captured_at | DATETIME | DEFAULT `CURRENT_TIMESTAMP` |
+
+> Creating or editing a course record copies the school management team in post on the intake start date into `course_record_management`. Later roster edits never change an existing intake snapshot. `on_courses.course_record_id` links officer enrolments to the matching course-level record.
+
 ### 3.9 Discipline
 
 #### `discipline_cases`
@@ -685,6 +736,8 @@ Known keys: `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_from_email
 | v22 | Require a non-blank intake on new course records and when updating an intake; legacy records remain unchanged |
 | v23 | `daily_status` CHECK + `wounded`, `death`, `retired`, `missing` (Sick / Wounded dashboard bucket) |
 | v24 | `responsibilities` master data; `transfers.responsibility_id` + index/FK; fixed transfer reason vocabulary |
+| v25 | Transfer reporting compliance (`awol_at`, `awol_reason`, reporting index) |
+| v26 | Course records, school management bodies, intake management snapshots, and `on_courses.course_record_id` |
 
 The SQLite → MySQL migration did **not** bump the logical version: v23 is now a
 single consolidated MySQL schema created by `init_schema()`, with the old

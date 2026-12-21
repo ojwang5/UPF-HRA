@@ -53,14 +53,20 @@ function require_training_manager(): array {
 
 /** Registries used by the single-record form and by bulk validation. */
 function training_reference(PDO $pdo): array {
-    $ref = [
-        'courses' => $pdo->query('SELECT id, name, nature FROM courses ORDER BY name')->fetchAll(),
-        'schools' => $pdo->query('SELECT id, name, place FROM training_schools ORDER BY name')->fetchAll(),
-        'directorates' => $pdo->query('SELECT id, name, code FROM directorates ORDER BY name')->fetchAll(),
-        'units' => $pdo->query('SELECT u.id, u.name, u.code, d.name AS directorate
-                                FROM units u LEFT JOIN directorates d ON d.id=u.directorate_id
-                                ORDER BY d.name, u.name')->fetchAll(),
+    $ref = [];
+    $queries = [
+        'courses' => 'SELECT id, name, nature FROM courses ORDER BY name',
+        'schools' => 'SELECT id, name, place FROM training_schools ORDER BY name',
+        'directorates' => 'SELECT id, name, code FROM directorates ORDER BY name',
+        'units' => 'SELECT u.id, u.name, u.code, d.name AS directorate
+                    FROM units u LEFT JOIN directorates d ON d.id=u.directorate_id
+                    ORDER BY d.name, u.name',
     ];
+    foreach ($queries as $key => $sql) {
+        $st = $pdo->query($sql);
+        $ref[$key] = $st->fetchAll();
+        $st->closeCursor();
+    }
     return $ref;
 }
 
@@ -83,6 +89,7 @@ function training_staff_roster(PDO $pdo, ?int $schoolId = null, ?string $asOf = 
     $st = $pdo->prepare($sql);
     $st->execute($params);
     $rows = $st->fetchAll();
+    $st->closeCursor();
     if ($asOf === null || $asOf === '') return $rows;
 
     return array_values(array_filter($rows, static function (array $r) use ($asOf): bool {
@@ -114,6 +121,7 @@ function training_management_rows(PDO $pdo, array $raw): array {
             $emp = $pdo->prepare('SELECT rank, full_name FROM employees WHERE id=?');
             $emp->execute([$employeeId]);
             if ($found = $emp->fetch()) { $name = (string)$found['full_name']; $rank = (string)$found['rank']; }
+            $emp->closeCursor();
         }
         if ($name !== '') {
             $rows[] = ['role'=>$slug, 'name'=>$name, 'employee_id'=>$employeeId ?: null,
@@ -158,11 +166,13 @@ function training_course_id(PDO $pdo, string $name, string $nature, int $userId)
     $st = $pdo->prepare('SELECT id FROM courses WHERE LOWER(name)=LOWER(?)');
     $st->execute([$name]);
     $id = $st->fetchColumn();
+    $st->closeCursor();
     if ($id) return (int)$id;
     $pdo->prepare('INSERT IGNORE INTO courses (name,nature,created_by) VALUES (?,?,?)')
         ->execute([$name, $nature ?: 'Professional', $userId]);
     $st->execute([$name]);
     $id = $st->fetchColumn();
+    $st->closeCursor();
     return $id ? (int)$id : null;
 }
 
@@ -172,11 +182,13 @@ function training_school_id(PDO $pdo, string $name, string $place, int $userId):
     $st = $pdo->prepare('SELECT id FROM training_schools WHERE LOWER(name)=LOWER(?)');
     $st->execute([$name]);
     $id = $st->fetchColumn();
+    $st->closeCursor();
     if ($id) return (int)$id;
     $pdo->prepare('INSERT IGNORE INTO training_schools (name,place,created_by) VALUES (?,?,?)')
         ->execute([$name, $place !== '' ? $place : null, $userId]);
     $st->execute([$name]);
     $id = $st->fetchColumn();
+    $st->closeCursor();
     return $id ? (int)$id : null;
 }
 
@@ -203,6 +215,7 @@ function training_units(PDO $pdo, $ids, string $names, ?int $directorateId): arr
             $key = strtolower((string)$u['name']);
             if (!isset($seen[$key])) { $out[] = ['id'=>(int)$u['id'], 'name'=>(string)$u['name']]; $seen[$key] = true; }
         }
+        $st->closeCursor();
     }
     foreach (training_unit_names($names) as $name) {
         $key = strtolower($name);
@@ -214,6 +227,7 @@ function training_units(PDO $pdo, $ids, string $names, ?int $directorateId): arr
         } else {
             $out[] = ['id'=>null, 'name'=>$name];
         }
+        $st->closeCursor();
         $seen[$key] = true;
     }
     return $out;
@@ -248,7 +262,9 @@ function training_save_record(PDO $pdo, array $d, array $user, ?int $id = null):
     if ($code !== '') {
         $dup = $pdo->prepare('SELECT id FROM course_records WHERE UPPER(code)=UPPER(?)'.($id ? ' AND id<>?' : ''));
         $dup->execute($id ? [$code, $id] : [$code]);
-        if ($dup->fetchColumn()) throw new InvalidArgumentException('That record code is already used.');
+        $duplicate = $dup->fetchColumn();
+        $dup->closeCursor();
+        if ($duplicate) throw new InvalidArgumentException('That record code is already used.');
     }
 
     $dirId = (int)($d['directorate_id'] ?? 0) ?: null;
@@ -257,10 +273,12 @@ function training_save_record(PDO $pdo, array $d, array $user, ?int $id = null):
         $st = $pdo->prepare('SELECT name FROM directorates WHERE id=?');
         $st->execute([$dirId]);
         $dirName = (string)($st->fetchColumn() ?: $dirName);
+        $st->closeCursor();
     } elseif ($dirName !== '') {
         $st = $pdo->prepare('SELECT id, name FROM directorates WHERE LOWER(name)=LOWER(?) OR LOWER(code)=LOWER(?) LIMIT 1');
         $st->execute([$dirName, $dirName]);
         if ($dr = $st->fetch()) { $dirId = (int)$dr['id']; $dirName = (string)$dr['name']; }
+        $st->closeCursor();
     }
 
     $courseId  = training_course_id($pdo, $courseName, $nature, (int)$user['id']);
@@ -277,7 +295,9 @@ function training_save_record(PDO $pdo, array $d, array $user, ?int $id = null):
     if ($id) {
         $exists = $pdo->prepare('SELECT id FROM course_records WHERE id=?');
         $exists->execute([$id]);
-        if (!$exists->fetchColumn()) throw new InvalidArgumentException('Course record not found.');
+        $found = $exists->fetchColumn();
+        $exists->closeCursor();
+        if (!$found) throw new InvalidArgumentException('Course record not found.');
         $pdo->prepare('UPDATE course_records SET code=?,course_id=?,course_name=?,course_nature=?,
                        school_id=?,school=?,place=?,intake=?,directorate_id=?,directorate=?,
                        start_date=?,end_date=?,duration_days=?,sponsor=?,status=?,notes=?,
@@ -331,16 +351,20 @@ function training_record_detail(PDO $pdo, int $id): ?array {
     $st = $pdo->prepare('SELECT * FROM course_records WHERE id=?');
     $st->execute([$id]);
     $record = $st->fetch();
+    $st->closeCursor();
     if (!$record) return null;
     $st = $pdo->prepare('SELECT unit_id, unit_name FROM course_record_units WHERE course_record_id=? ORDER BY unit_name');
     $st->execute([$id]);
     $record['units'] = $st->fetchAll();
+    $st->closeCursor();
     $st = $pdo->prepare('SELECT role,name,rank,position,start_date,end_date,captured_at
                          FROM course_record_management WHERE course_record_id=? ORDER BY id');
     $st->execute([$id]);
     $record['management'] = $st->fetchAll();
+    $st->closeCursor();
     $st = $pdo->prepare('SELECT COUNT(*) FROM on_courses WHERE course_record_id=?');
     $st->execute([$id]);
     $record['officers'] = (int)$st->fetchColumn();
+    $st->closeCursor();
     return $record;
 }

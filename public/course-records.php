@@ -125,6 +125,12 @@ $pageLink = static function (int $n) use (
     return '/course-records.php?'.e(http_build_query($args));
 };
 
+$exportArgs = array_filter([
+    'q' => $q, 'course' => $courseF, 'school' => $schoolF, 'directorate' => $dirF,
+    'unit' => $unitF, 'status' => $statusF, 'date_from' => $dateFrom, 'date_to' => $dateTo,
+    'sort' => $sortKey, 'dir' => $sortDir,
+], static fn($v) => $v !== '');
+
 $groupField = in_array($sortKey, ['course', 'school', 'directorate'], true) ? $sortKey : null;
 $lastGroup = null;
 
@@ -143,7 +149,8 @@ include __DIR__ . '/../includes/header.php';
   </div>
   <div class="action-bar">
     <span class="badge <?= $canManage ? 'badge-present' : 'badge-leave' ?>"><?= $canManage ? 'Can manage' : 'View only' ?></span>
-    <a class="btn-icon bi-secondary" href="/records-export.php?module=course_records" style="width:auto;padding:0 12px" title="Export course records to CSV">Export</a>
+    <a class="btn-icon bi-secondary" href="/records-export.php?module=course_records&format=csv&<?= e(http_build_query($exportArgs)) ?>" style="width:auto;padding:0 12px" title="Export course records to CSV">CSV</a>
+    <a class="btn-icon bi-secondary" href="/records-export.php?module=course_records&format=xlsx&<?= e(http_build_query($exportArgs)) ?>" style="width:auto;padding:0 12px" title="Export course records to Excel">Excel</a>
     <?php if ($canManage): ?>
     <a class="btn-icon btn-labeled bi-primary" href="/new-course-record.php" style="width:auto;padding:0 14px;gap:6px">New Course Record</a>
     <?php endif; ?>

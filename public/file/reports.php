@@ -26,6 +26,8 @@ $from = (string)($_GET['from'] ?? '');
 $to = (string)($_GET['to'] ?? '');
 if ($from !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) $from = '';
 if ($to !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) $to = '';
+$period = (string)($_GET['period'] ?? 'monthly');
+if (!in_array($period, ['daily','weekly','monthly','quarterly','annually'], true)) $period = 'monthly';
 
 $headers = [];
 $rows = [];
@@ -38,14 +40,17 @@ switch ($type) {
     case 'external':
         $headers = ['ref'=>'Reference','file_no'=>'File no','service_no'=>'Force no','full_name'=>'Officer',
             'registry'=>'Registry','movement_type'=>'Type','destination'=>'Destination',
-            'recipient'=>'Recipient','dispatch_date'=>'Dispatch','expected_return_date'=>'Expected return',
+            'recipient'=>'Recipient','reason'=>'Reason','office_action'=>'Office action',
+            'dispatch_date'=>'Dispatch','expected_return_date'=>'Expected return','actual_return_date'=>'Returned',
             'status'=>'Status'];
         if ($type === 'external') $conditions[] = "m.movement_type='external'";
         if ($from !== '') { $conditions[] = 'm.dispatch_date>=?'; $params[] = $from; }
         if ($to !== '') { $conditions[] = 'm.dispatch_date<=?'; $params[] = $to; }
         $sql = "SELECT m.ref, f.file_no, e.service_no, e.full_name, f.registry_code registry,
                        m.movement_type, COALESCE(i.name,m.destination_label) destination,
-                       m.recipient_name recipient, m.dispatch_date, m.expected_return_date, m.status
+                       m.recipient_name recipient, COALESCE(m.reason_label,'—') reason,
+                       COALESCE(m.office_action_status,'—') office_action,
+                       m.dispatch_date, m.expected_return_date, m.actual_return_date, m.status
                 FROM fm_movements m JOIN fm_files f ON f.id=m.file_id
                 JOIN employees e ON e.id=f.employee_id
                 LEFT JOIN fm_external_institutions i ON i.id=m.institution_id
@@ -140,6 +145,47 @@ $st = db()->prepare($sql);
 $st->execute($params);
 $rows = $st->fetchAll();
 
+// Movement trend used by the report chart. Aggregation is done in PHP so
+// daily, weekly, monthly, quarterly and annual periods work on both MySQL and SQLite.
+$movementTrend = [];
+if (in_array($type, ['movements','external'], true)) {
+    $trendParams = $allowed;
+    $trendWhere = ["f.registry_code IN ($in)"];
+    if ($registry !== '') { $trendWhere[] = 'f.registry_code=?'; $trendParams[] = $registry; }
+    if ($type === 'external') $trendWhere[] = "m.movement_type='external'";
+    if ($from !== '') { $trendWhere[] = 'm.dispatch_date>=?'; $trendParams[] = $from; }
+    if ($to !== '') { $trendWhere[] = 'm.dispatch_date<=?'; $trendParams[] = $to; }
+    $trendSql = "SELECT m.dispatch_date, m.actual_return_date, m.status
+                 FROM fm_movements m JOIN fm_files f ON f.id=m.file_id
+                 WHERE " . implode(' AND ', $trendWhere) . "
+                 ORDER BY m.dispatch_date";
+    $trendRows = db()->prepare($trendSql);
+    $trendRows->execute($trendParams);
+    foreach ($trendRows->fetchAll() as $trend) {
+        $date = (string)$trend['dispatch_date'];
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}/', $date)) continue;
+        $timestamp = strtotime(substr($date, 0, 10));
+        switch ($period) {
+            case 'daily': $bucket = date('Y-m-d', $timestamp); break;
+            case 'weekly':
+                $bucket = date('Y-m-d', strtotime('monday this week', $timestamp));
+                break;
+            case 'quarterly':
+                $quarter = (int)floor(((int)date('n', $timestamp) - 1) / 3) + 1;
+                $bucket = date('Y', $timestamp) . ' Q' . $quarter;
+                break;
+            case 'annually': $bucket = date('Y', $timestamp); break;
+            default: $bucket = date('Y-m', $timestamp); break;
+        }
+        if (!isset($movementTrend[$bucket])) $movementTrend[$bucket] = ['out' => 0, 'returned' => 0];
+        ++$movementTrend[$bucket]['out'];
+        if ((string)$trend['status'] === 'returned' || !empty($trend['actual_return_date'])) {
+            ++$movementTrend[$bucket]['returned'];
+        }
+    }
+    ksort($movementTrend);
+}
+
 if (isset($_GET['export'])) {
     $export = (string)$_GET['export'];
     $safeTitle = $types[$type] . ($registry !== '' ? ' — ' . fm_registry_name($registry) : '');
@@ -170,6 +216,16 @@ fm_heading('Reports & Exports',
         </select></div>
       <div class="fm-field"><label for="from">From</label><input class="fm-control" type="date" id="from" name="from" value="<?= e($from) ?>"></div>
       <div class="fm-field"><label for="to">To</label><input class="fm-control" type="date" id="to" name="to" value="<?= e($to) ?>"></div>
+      <?php if (in_array($type, ['movements','external'], true)): ?>
+      <div class="fm-field"><label for="period">Movement chart period</label>
+        <select class="fm-control" id="period" name="period">
+          <option value="daily" <?= $period==='daily'?'selected':'' ?>>Daily</option>
+          <option value="weekly" <?= $period==='weekly'?'selected':'' ?>>Weekly</option>
+          <option value="monthly" <?= $period==='monthly'?'selected':'' ?>>Monthly</option>
+          <option value="quarterly" <?= $period==='quarterly'?'selected':'' ?>>Quarterly</option>
+          <option value="annually" <?= $period==='annually'?'selected':'' ?>>Annually</option>
+        </select></div>
+      <?php endif; ?>
       <div class="fm-field" style="justify-content:flex-end"><button class="fm-btn fm-btn-navy" type="submit">Generate</button></div>
     </div>
   </div>
@@ -185,6 +241,45 @@ fm_heading('Reports & Exports',
     </div>
   </div>
   <div class="fm-card-body tight">
+    <?php if (in_array($type, ['movements','external'], true)): ?>
+      <?php
+      $maxTrend = 1;
+      foreach ($movementTrend as $bucket => $values) {
+        $maxTrend = max($maxTrend, (int)$values['out'], (int)$values['returned']);
+      }
+      ?>
+      <section style="padding:14px;border-bottom:1px solid var(--fm-line)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+          <strong><?= ucfirst($period) ?> file movement</strong>
+          <span style="font-size:11px;color:var(--fm-muted)">
+            <span style="color:#173f73">■</span> Sent out
+            <span style="color:#5a9b78;margin-left:8px">■</span> Returned
+          </span>
+        </div>
+        <?php if (!$movementTrend): ?>
+          <div class="fm-empty">No movements match this period.</div>
+        <?php else: ?>
+          <div role="img" aria-label="<?= ucfirst($period) ?> file movement chart"
+               style="display:grid;gap:8px;max-height:280px;overflow:auto">
+            <?php foreach ($movementTrend as $bucket => $values):
+              $outWidth = (int)round((int)$values['out'] / $maxTrend * 100);
+              $returnedWidth = (int)round((int)$values['returned'] / $maxTrend * 100);
+            ?>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px">
+                  <span><?= e((string)$bucket) ?></span>
+                  <span><?= (int)$values['out'] ?> sent · <?= (int)$values['returned'] ?> returned</span>
+                </div>
+                <div style="display:grid;gap:3px">
+                  <div style="height:8px;border-radius:6px;background:#edf2f8"><div style="width:<?= $outWidth ?>%;height:100%;border-radius:6px;background:#173f73"></div></div>
+                  <div style="height:8px;border-radius:6px;background:#edf6f1"><div style="width:<?= $returnedWidth ?>%;height:100%;border-radius:6px;background:#5a9b78"></div></div>
+                </div>
+              </div>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </section>
+    <?php endif; ?>
     <p style="font-size:12px;color:var(--fm-muted);padding:0 12px;margin:8px 0">
       <?= count($rows) ?> record(s) · <?= e($from ?: 'All dates') ?> to <?= e($to ?: 'today') ?>
     </p>

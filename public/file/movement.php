@@ -46,11 +46,25 @@ $recipients = db()->prepare("SELECT * FROM fm_movement_recipients WHERE movement
 $recipients->execute([$id]);
 $recipients = $recipients->fetchAll();
 $overdue = in_array($m['status'], ['dispatched','acknowledged'], true) && $m['expected_return_date'] < date('Y-m-d');
+$officeStep = fm_office_flow_current($id);
+$officeCurrentName = $officeStep ? fm_office_flow_office((int)$officeStep['to_office_id']) : null;
+$officeChain = [];
+if (!empty($m['reason_label'])) {
+    $officeChainStmt = db()->prepare("SELECT a.*, fo.name AS from_name, o.name AS to_name
+                                      FROM fm_movement_office_actions a
+                                      LEFT JOIN fm_destination_offices fo ON fo.id=a.from_office_id
+                                      LEFT JOIN fm_destination_offices o ON o.id=a.to_office_id
+                                      WHERE a.movement_id=? ORDER BY a.id");
+    $officeChainStmt->execute([$id]);
+    $officeChain = $officeChainStmt->fetchAll();
+}
 
 fm_page_start('Movement ' . $m['ref'], 'movements', $user);
 fm_heading('Movement ' . $m['ref'],
     (string)$m['file_no'] . ' — ' . (string)$m['full_name'] . ' · ' . (string)$m['service_no'],
-    '<a class="fm-btn fm-btn-outline" href="/file/movements.php">Back to register</a>'
+    (fm_can('fm.office.action', (string)$m['file_registry'], $user) || fm_can('fm.office.manage', null, $user)
+        ? '<a class="fm-btn fm-btn-outline" href="/file/office-flow.php?movement=' . $id . '">Office flow</a> ' : '')
+        . '<a class="fm-btn fm-btn-outline" href="/file/movements.php">Back to register</a>'
 );
 ?>
 
@@ -70,6 +84,13 @@ fm_heading('Movement ' . $m['ref'],
           <div><dt>Destination type</dt><dd><?= e(ucfirst((string)$m['destination_type'])) ?></dd></div>
           <div><dt>Primary recipient</dt><dd><?= e((string)$m['recipient_name']) ?><?= $m['recipient_designation'] ? ' · ' . e((string)$m['recipient_designation']) : '' ?></dd></div>
           <div><dt>Purpose</dt><dd><?= e((string)$m['purpose']) ?></dd></div>
+          <?php if (!empty($m['reason_label'])): ?>
+          <div><dt>Registry reason</dt><dd><?= e((string)$m['reason_label']) ?></dd></div>
+          <div><dt>Office action</dt><dd><?= e(fm_office_status_label((string)($m['office_action_status'] ?: 'unactioned'))) ?></dd></div>
+          <?php if (trim((string)($m['office_action_notes'] ?? '')) !== ''): ?>
+          <div><dt>Office action notes</dt><dd><?= e((string)$m['office_action_notes']) ?></dd></div>
+          <?php endif; ?>
+          <?php endif; ?>
           <div><dt>Requesting officer</dt><dd><?= e((string)$m['requesting_officer']) ?></dd></div>
           <div><dt>Authorising officer</dt><dd><?= e((string)($m['authorising_officer'] ?: '—')) ?></dd></div>
           <div><dt>Dispatch reference</dt><dd><?= e((string)($m['dispatch_ref'] ?: '—')) ?></dd></div>
@@ -173,6 +194,43 @@ fm_heading('Movement ' . $m['ref'],
             <textarea class="fm-control" id="return_remarks" name="return_remarks"></textarea></div>
           <div class="fm-form-actions"><button class="fm-btn fm-btn-primary" type="submit" name="action" value="return">Receive &amp; close movement</button></div>
         </form>
+      </div>
+    </section>
+    <?php endif; ?>
+
+    <?php if (!empty($m['reason_label']) || $officeStep): ?>
+    <section class="fm-card">
+      <div class="fm-card-head"><h2>Office forwarding</h2>
+        <?php if (fm_can('fm.office.action', (string)$m['file_registry'], $user) || fm_can('fm.office.manage', null, $user)): ?>
+          <a class="fm-btn fm-btn-outline fm-btn-sm" href="/file/office-flow.php?movement=<?= $id ?>">Open chain</a>
+        <?php endif; ?>
+      </div>
+      <div class="fm-card-body">
+        <dl class="fm-dl">
+          <div><dt>Recorded reason</dt><dd><?= e((string)($m['reason_label'] ?: '—')) ?></dd></div>
+          <div><dt>Current office</dt><dd><?= e((string)($officeCurrentName['name'] ?? $m['destination_label'])) ?></dd></div>
+          <div><dt>Office action</dt><dd><?= e(fm_office_status_label((string)($m['office_action_status'] ?: 'unactioned'))) ?></dd></div>
+        </dl>
+        <?php if (trim((string)($m['office_action_notes'] ?? '')) !== ''): ?>
+          <p style="font-size:12px;color:var(--fm-muted)"><?= e((string)$m['office_action_notes']) ?></p>
+        <?php endif; ?>
+        <?php if ($officeChain): ?>
+          <div style="margin-top:14px">
+            <strong style="display:block;font-size:12px;margin-bottom:8px">Complete office journey</strong>
+            <ol style="margin:0;padding-left:18px">
+              <?php foreach ($officeChain as $step): ?>
+                <li style="margin-bottom:8px">
+                  <strong><?= e((string)($step['from_name'] ?: 'Registry')) ?> → <?= e((string)$step['to_name']) ?></strong>
+                  <div style="font-size:11px;color:var(--fm-muted)">
+                    <?= e(fm_office_status_label((string)$step['status'])) ?> · <?= e((string)$step['forwarded_at']) ?>
+                    <?= !empty($step['returned_at']) ? ' · Returned ' . e((string)$step['returned_at']) : '' ?>
+                  </div>
+                  <?php if (trim((string)$step['notes']) !== ''): ?><div style="font-size:11px"><?= e((string)$step['notes']) ?></div><?php endif; ?>
+                </li>
+              <?php endforeach; ?>
+            </ol>
+          </div>
+        <?php endif; ?>
       </div>
     </section>
     <?php endif; ?>

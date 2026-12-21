@@ -124,6 +124,7 @@ Open a file → **Documents** → **Upload**:
 - Files are validated by extension, declared MIME, detected MIME and file signature — disguised executables are rejected.
 - Uploaded content is encrypted and stored outside the web-accessible folder.
 - Uploading another document of the same category creates a **new version**; older versions remain available in the history.
+- Every upload receives a unique **Document ID** such as `DOC/2026/4F3A9C21B7`. You can quote this ID when asking for a document; the register, document detail and file detail all show it. The file detail also shows how many documents are current and how many have ever been added (including old versions).
 - Use **Camera / page capture** to photograph a physical page with the browser camera and attach the JPG directly to the upload; **Choose file** remains available for existing scans.
 - **Preview**, **Download** and **Delete** are permission-controlled and every access is audited.
 
@@ -186,6 +187,38 @@ On the HRAS **Transfers** page:
 
 - **Reason** is a fixed list: Normal, Reversion, Upgrade, Investigation.
 - **Responsibility** is chosen from master data maintained by the Super Administrator under **Responsibilities**. Other users can only select active responsibilities and cannot add or edit them. A responsibility already used on a transfer cannot be deleted; deactivate it instead.
+
+---
+
+## 13. Office file flow (no file request needed)
+
+Sometimes the registry must send a file to an office without waiting for a personnel file request. Use **Office File Flow** in the Movement section.
+
+### 13.1 Setup (Overall Registry In-Charge or Super Administrator)
+
+Open **Office Flow Setup** in Administration to:
+
+1. **Register movement reasons** such as Loan Application, Transfer, Study Leave, Study Permission, Medical, Disciplinary and Other. Mark a reason active/inactive and whether it requires action by default.
+2. **Register destination offices** such as CP/HRM, Director/HRA, Director Legal and CP/Legal, and group them under the correct directorate.
+3. **Assign office users** who should receive the action notification and be allowed to record the office's action or forward the file onward.
+
+### 13.2 Forward a file
+
+Open a file in the registry and click **Forward to office**, or open **Office File Flow → Forward a file**. Choose the file, recorded reason, destination office, expected return date and any registry note. The file is recorded as dispatched immediately — there is no separate approval screen for this path.
+
+### 13.3 Action and forward between offices
+
+The assigned office receives an **Office action required** notification. Open the link to:
+
+- Record the status as **Unactioned**, **Actioned** or **Optional — no action**, with notes.
+- Forward the file to another registered office, recording the status it leaves with and the status the next office starts with.
+- See the full handover chain, current office and expected return date.
+
+Only the office currently holding the file can action or forward it. Registry in-charge and superadmins may intervene across offices.
+
+### 13.4 Registry monitoring and return
+
+The **Files with offices** list shows every forwarded file, its reason, the exact current office, where it came from, action status and expected return date. The same information appears on the file detail and movement detail pages. When the physical file comes back, an authorised registry user confirms the return in the office-flow page. The file returns to its home registry and original storage address, and the movement is closed.
 
 ---
 

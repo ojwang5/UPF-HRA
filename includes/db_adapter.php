@@ -272,8 +272,6 @@ class HRAS_Statement extends PDOStatement {
 
 class HRAS_PDO extends PDO {
     private bool $sqlite = false;
-    private ?PDO $journalPdo = null;
-    private bool $journalReady = false;
     private bool $suppressJournal = false;
     private int $txDepth = 0;
     /** @var array<int,array{sql:string,params:array,id:?string}> */
@@ -287,6 +285,21 @@ class HRAS_PDO extends PDO {
             $this->sqliteFunctions();
             $this->exec('PRAGMA foreign_keys = ON');
             $this->exec('PRAGMA busy_timeout = 5000');
+
+            // Create the offline journal table eagerly and defer all journal
+            // INSERTs until the request ends. Writing on this connection (with
+            // journaling suppressed) avoids SQLite lock conflicts with a second
+            // connection and preserves lastInsertId() for domain inserts.
+            $previous = $this->suppressJournal;
+            $this->suppressJournal = true;
+            try {
+                $this->initJournal();
+            } catch (Throwable $e) {
+                error_log('HRAS offline journal init: ' . $e->getMessage());
+            } finally {
+                $this->suppressJournal = $previous;
+            }
+            register_shutdown_function(function (): void { $this->flushPending(); });
         }
     }
 
@@ -358,7 +371,7 @@ class HRAS_PDO extends PDO {
         return $ok;
     }
 
-    /** Record an offline write. Uses a second connection so lastInsertId() is untouched. */
+    /** Record an offline write for replay after the request completes. */
     public function hrasJournal(string $sql, array $params, ?PDOStatement $stmt = null): void {
         if (!$this->sqlite || $this->suppressJournal) return;
         if (!preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql)) return;
@@ -372,45 +385,38 @@ class HRAS_PDO extends PDO {
             } catch (Throwable $e) { /* no id available */ }
         }
 
-        $entry = ['sql' => $sql, 'params' => $params, 'id' => $id];
-        if ($this->txDepth > 0) $this->pending[] = $entry;
-        else $this->writeJournal([$entry]);
+        $this->pending[] = ['sql' => $sql, 'params' => $params, 'id' => $id];
     }
 
     private function flushPending(): void {
-        if (!$this->pending) return;
-        $this->writeJournal($this->pending);
+        if (!$this->pending || $this->txDepth > 0) return;
+        $entries = $this->pending;
         $this->pending = [];
+        $this->writeJournal($entries);
     }
 
     /** @param array<int,array{sql:string,params:array,id:?string}> $entries */
     private function writeJournal(array $entries): void {
+        $previous = $this->suppressJournal;
+        $this->suppressJournal = true;
         try {
-            if (!$this->journalReady) $this->initJournal();
-            $st = $this->journal()->prepare(
+            $st = $this->prepare(
                 'INSERT INTO offline_journal (sql_text, params_json, insert_id) VALUES (?,?,?)'
             );
             foreach ($entries as $e) {
                 $st->execute([$e['sql'], json_encode($e['params']) ?: '[]', $e['id']]);
             }
+            $st->closeCursor();
         } catch (Throwable $e) {
             // Journal failures must never break the user's request.
             error_log('HRAS offline journal: ' . $e->getMessage());
+        } finally {
+            $this->suppressJournal = $previous;
         }
-    }
-
-    private function journal(): PDO {
-        if ($this->journalPdo === null) {
-            $this->journalPdo = new PDO('sqlite:' . DB_SQLITE_PATH, '', '', [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            ]);
-        }
-        return $this->journalPdo;
     }
 
     private function initJournal(): void {
-        $this->journal()->exec('CREATE TABLE IF NOT EXISTS offline_journal (
+        $this->exec('CREATE TABLE IF NOT EXISTS offline_journal (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sql_text TEXT NOT NULL,
             params_json TEXT NOT NULL,
@@ -418,7 +424,6 @@ class HRAS_PDO extends PDO {
             replay_error TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
-        $this->journalReady = true;
     }
 
     /** Temporarily disable journaling (used by the mirror/import routines). */

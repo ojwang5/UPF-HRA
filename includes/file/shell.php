@@ -27,6 +27,7 @@ function fm_nav_structure(array $user): array {
             ['key' => 'approvals', 'label' => 'Approvals', 'href' => '/file/movements.php?view=approvals', 'perm' => 'fm.movement.approve', 'icon' => 'check'],
             ['key' => 'returns', 'label' => 'Awaiting Return', 'href' => '/file/movements.php?view=returns', 'perm' => 'fm.movement.view', 'icon' => 'return'],
             ['key' => 'requests', 'label' => 'Personnel File Requests', 'href' => '/file/requests.php', 'perm' => 'fm.request.view', 'icon' => 'file'],
+            ['key' => 'office_flow', 'label' => 'Office File Flow', 'href' => '/file/office-flow.php', 'perm' => 'fm.office.action', 'icon' => 'swap'],
             ['key' => 'institutions', 'label' => 'External Institutions', 'href' => '/file/institutions.php', 'perm' => 'fm.movement.view', 'icon' => 'building'],
         ]],
         ['section' => 'Physical Records', 'items' => [
@@ -42,6 +43,7 @@ function fm_nav_structure(array $user): array {
             ['key' => 'audit', 'label' => 'Audit Trail', 'href' => '/file/audit.php', 'perm' => 'fm.audit.view', 'icon' => 'history'],
         ]],
         ['section' => 'Administration', 'items' => [
+            ['key' => 'office_setup', 'label' => 'Office Flow Setup', 'href' => '/file/office-flow.php?view=setup', 'perm' => 'fm.office.manage', 'icon' => 'building'],
             ['key' => 'users', 'label' => 'Users & Roles', 'href' => '/file/users.php', 'perm' => 'fm.user.manage', 'icon' => 'users'],
             ['key' => 'settings', 'label' => 'Settings', 'href' => '/file/settings.php', 'perm' => 'fm.settings.manage', 'icon' => 'gear'],
         ]],

@@ -36,6 +36,7 @@ fm_heading($doc['title'],
     <div class="fm-card-head"><h2>Document record</h2><span class="badge badge-slate">v<?= (int)$doc['version'] ?></span></div>
     <div class="fm-card-body">
       <dl class="fm-dl">
+        <div><dt>Unique document ID</dt><dd style="font-family:monospace;font-weight:600"><?= e((string)($doc['document_uid'] ?: '—')) ?></dd></div>
         <div><dt>Category</dt><dd><?= e(FM_DOC_CATEGORIES[$doc['category']] ?? (string)$doc['category']) ?></dd></div>
         <div><dt>Original filename</dt><dd><?= e((string)$doc['original_name']) ?></dd></div>
         <div><dt>Type</dt><dd><?= e((string)$doc['mime_type']) ?></dd></div>

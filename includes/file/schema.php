@@ -10,7 +10,7 @@ require_once dirname(__DIR__) . '/db.php';
  * tools/file_migrate.php. All tables carry the fm_ prefix to keep them clearly
  * separate from the HR records they reference.
  */
-const FM_SCHEMA_VERSION = 26;
+const FM_SCHEMA_VERSION = 27;
 
 /** @return string[] */
 function fm_schema_statements(): array {
@@ -143,6 +143,13 @@ function fm_schema_statements(): array {
             created_by INT UNSIGNED NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             completed_at DATETIME NULL,
+            reason_id INT UNSIGNED NULL,
+            reason_label VARCHAR(191) NULL,
+            destination_office_id INT UNSIGNED NULL,
+            source_office_id INT UNSIGNED NULL,
+            current_office_id INT UNSIGNED NULL,
+            office_action_status VARCHAR(16) NULL,
+            office_action_notes TEXT NULL,
             active_file_id VARCHAR(32) GENERATED ALWAYS AS (
                 CASE WHEN status IN ('pending','approved','dispatched','acknowledged')
                      THEN CAST(file_id AS CHAR) ELSE NULL END
@@ -155,6 +162,7 @@ function fm_schema_statements(): array {
             KEY idx_fm_movements_expected_return (expected_return_date),
             KEY idx_fm_movements_institution (institution_id),
             KEY idx_fm_movements_type (movement_type),
+            KEY idx_fm_movements_office (current_office_id, status),
             CONSTRAINT chk_fm_movements_type CHECK (movement_type IN ('internal','external')),
             CONSTRAINT chk_fm_movements_destination CHECK (destination_type IN ('directorate','department','institution','office','officer')),
             CONSTRAINT chk_fm_movements_status CHECK (status IN ('pending','approved','dispatched','acknowledged','returned','cancelled','rejected')),
@@ -378,6 +386,7 @@ function fm_schema_statements(): array {
 
         "CREATE TABLE IF NOT EXISTS fm_documents (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            document_uid VARCHAR(64) NULL,
             file_id INT UNSIGNED NOT NULL,
             category VARCHAR(64) NOT NULL,
             title VARCHAR(255) NOT NULL,
@@ -394,6 +403,7 @@ function fm_schema_statements(): array {
             uploaded_by INT UNSIGNED NULL,
             uploaded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uq_fm_documents_stored (stored_name),
+            UNIQUE KEY uq_fm_documents_uid (document_uid),
             KEY idx_fm_documents_file (file_id, is_current),
             KEY idx_fm_documents_category (category),
             CONSTRAINT fk_fm_documents_file FOREIGN KEY (file_id) REFERENCES fm_files(id) ON DELETE CASCADE
@@ -505,7 +515,127 @@ function fm_schema_statements(): array {
             `value` TEXT NULL,
             updated_at DATETIME NULL
         ) $engine",
+
+        /* v27 — registry-recorded movement reasons and destination offices. */
+        "CREATE TABLE IF NOT EXISTS fm_movement_reasons (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            code VARCHAR(64) NOT NULL,
+            label VARCHAR(191) NOT NULL,
+            description TEXT NULL,
+            requires_action TINYINT NOT NULL DEFAULT 1,
+            active TINYINT NOT NULL DEFAULT 1,
+            sort_order INT NOT NULL DEFAULT 0,
+            created_by INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_fm_reasons_code (code),
+            KEY idx_fm_reasons_active (active, sort_order)
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS fm_destination_offices (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            code VARCHAR(64) NOT NULL,
+            name VARCHAR(191) NOT NULL,
+            directorate_id INT UNSIGNED NULL,
+            directorate_name VARCHAR(191) NULL,
+            contact_person VARCHAR(191) NULL,
+            phone VARCHAR(64) NULL,
+            email VARCHAR(191) NULL,
+            active TINYINT NOT NULL DEFAULT 1,
+            created_by INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_by INT UNSIGNED NULL,
+            updated_at DATETIME NULL,
+            UNIQUE KEY uq_fm_offices_code (code),
+            KEY idx_fm_offices_directorate (directorate_id),
+            CONSTRAINT fk_fm_offices_directorate FOREIGN KEY (directorate_id) REFERENCES directorates(id) ON DELETE SET NULL
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS fm_office_users (
+            office_id INT UNSIGNED NOT NULL,
+            user_id INT UNSIGNED NOT NULL,
+            can_action TINYINT NOT NULL DEFAULT 1,
+            can_forward TINYINT NOT NULL DEFAULT 1,
+            created_by INT UNSIGNED NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (office_id, user_id),
+            KEY idx_fm_office_users_user (user_id),
+            CONSTRAINT fk_fm_office_users_office FOREIGN KEY (office_id) REFERENCES fm_destination_offices(id) ON DELETE CASCADE,
+            CONSTRAINT fk_fm_office_users_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) $engine",
+
+        "CREATE TABLE IF NOT EXISTS fm_movement_office_actions (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            movement_id INT UNSIGNED NOT NULL,
+            file_id INT UNSIGNED NOT NULL,
+            from_office_id INT UNSIGNED NULL,
+            to_office_id INT UNSIGNED NOT NULL,
+            reason_id INT UNSIGNED NULL,
+            reason_label VARCHAR(191) NULL,
+            status VARCHAR(16) NOT NULL DEFAULT 'unactioned',
+            notes TEXT NULL,
+            expected_return_date DATE NULL,
+            forwarded_by INT UNSIGNED NULL,
+            forwarded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            actioned_by INT UNSIGNED NULL,
+            actioned_at DATETIME NULL,
+            returned_at DATETIME NULL,
+            is_current TINYINT NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_fm_office_actions_movement (movement_id, is_current),
+            KEY idx_fm_office_actions_current (to_office_id, is_current),
+            CONSTRAINT chk_fm_office_action_status CHECK (status IN ('unactioned','actioned','optional')),
+            CONSTRAINT fk_fm_office_actions_movement FOREIGN KEY (movement_id) REFERENCES fm_movements(id) ON DELETE CASCADE,
+            CONSTRAINT fk_fm_office_actions_file FOREIGN KEY (file_id) REFERENCES fm_files(id) ON DELETE CASCADE,
+            CONSTRAINT fk_fm_office_actions_from FOREIGN KEY (from_office_id) REFERENCES fm_destination_offices(id) ON DELETE SET NULL,
+            CONSTRAINT fk_fm_office_actions_to FOREIGN KEY (to_office_id) REFERENCES fm_destination_offices(id),
+            CONSTRAINT fk_fm_office_actions_reason FOREIGN KEY (reason_id) REFERENCES fm_movement_reasons(id) ON DELETE SET NULL,
+            CONSTRAINT fk_fm_office_actions_forwarder FOREIGN KEY (forwarded_by) REFERENCES users(id),
+            CONSTRAINT fk_fm_office_actions_actor FOREIGN KEY (actioned_by) REFERENCES users(id)
+        ) $engine",
     ];
+}
+
+/** Generate the public unique identifier printed on every digital document. */
+function fm_new_document_uid(): string {
+    return 'DOC/' . date('Y') . '/' . strtoupper(bin2hex(random_bytes(5)));
+}
+
+/** @return string[] Column names currently present on a table. */
+function fm_table_columns(PDO $pdo, string $table): array {
+    try {
+        if (db_is_sqlite($pdo)) {
+            $rows = $pdo->query("PRAGMA table_info(`{$table}`)")->fetchAll();
+            return array_map(static fn($r) => (string)($r['name'] ?? ''), $rows);
+        }
+        $st = $pdo->prepare("SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?");
+        $st->execute([$table]);
+        return array_map('strval', $st->fetchAll(PDO::FETCH_COLUMN));
+    } catch (\Throwable $e) {
+        return [];
+    }
+}
+
+/** Add a column to an older installation without failing when it already exists. */
+function fm_add_column_if_missing(PDO $pdo, string $table, string $column, string $definition): void {
+    if (in_array($column, fm_table_columns($pdo, $table), true)) return;
+    try {
+        $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+    } catch (\Throwable $e) {
+        // Migration CLI reports schema state; the app keeps running.
+    }
+}
+
+/** Add an index, tolerating older MySQL versions that lack IF NOT EXISTS. */
+function fm_add_index_if_missing(PDO $pdo, string $sql): void {
+    try {
+        if (db_is_sqlite($pdo) && !stripos($sql, 'IF NOT EXISTS')) {
+            $sql = preg_replace('/^CREATE\s+UNIQUE\s+INDEX\s+/i', 'CREATE UNIQUE INDEX IF NOT EXISTS ', $sql) ?: $sql;
+        }
+        $pdo->exec($sql);
+    } catch (\Throwable $e) {
+        // Duplicate index on a retried migration is harmless.
+    }
 }
 
 /**
@@ -594,6 +724,32 @@ function fm_upgrade_schema(PDO $pdo): void {
     } catch (\Throwable $e) {
         // The app keeps running; tools/file_migrate.php surfaces schema state.
     }
+
+    /* Version 27: recorded movement reasons, destination offices, office
+       forwarding chain, and a public unique ID on every digital document. */
+    try {
+        foreach ([
+            ['reason_id', 'INT UNSIGNED NULL'],
+            ['reason_label', 'VARCHAR(191) NULL'],
+            ['destination_office_id', 'INT UNSIGNED NULL'],
+            ['source_office_id', 'INT UNSIGNED NULL'],
+            ['current_office_id', 'INT UNSIGNED NULL'],
+            ['office_action_status', 'VARCHAR(16) NULL'],
+            ['office_action_notes', 'TEXT NULL'],
+        ] as [$column, $definition]) {
+            fm_add_column_if_missing($pdo, 'fm_movements', $column, $definition);
+        }
+        fm_add_column_if_missing($pdo, 'fm_documents', 'document_uid', 'VARCHAR(64) NULL');
+        fm_add_index_if_missing($pdo, 'CREATE UNIQUE INDEX uq_fm_documents_uid ON fm_documents (document_uid)');
+
+        $missing = $pdo->query("SELECT id FROM fm_documents WHERE document_uid IS NULL OR document_uid=''")->fetchAll();
+        $update = $pdo->prepare('UPDATE fm_documents SET document_uid=? WHERE id=?');
+        foreach ($missing as $row) {
+            $update->execute([fm_new_document_uid(), (int)$row['id']]);
+        }
+    } catch (\Throwable $e) {
+        // The app keeps running; tools/file_migrate.php surfaces schema state.
+    }
 }
 
 /** Idempotent runtime installer. Safe to call on every module request. */
@@ -645,6 +801,38 @@ function fm_seed_reference_data(PDO $pdo): void {
     ];
     $ist = $pdo->prepare("INSERT IGNORE INTO fm_external_institutions (code,name,category) VALUES (?,?,?)");
     foreach ($institutions as $i) $ist->execute($i);
+
+    // v27 — the registry records why a file is leaving and which office owns
+    // the next action. These are reference rows only; administrators can edit
+    // them from the File Management settings page.
+    $reasons = [
+        ['loan_application', 'Loan Application', 'File released to support a staff loan application.', 1, 1],
+        ['transfer', 'Transfer', 'File released in support of a transfer action.', 1, 2],
+        ['study_leave', 'Study Leave', 'File released for study leave processing.', 1, 3],
+        ['study_permission', 'Study Permission', 'File released for study permission processing.', 1, 4],
+        ['medical', 'Medical', 'File released for medical processing.', 1, 5],
+        ['disciplinary', 'Disciplinary', 'File released for disciplinary processing.', 1, 6],
+        ['other', 'Other', 'Any other registry-recorded reason.', 0, 7],
+    ];
+    $rst = $pdo->prepare("INSERT IGNORE INTO fm_movement_reasons
+        (code,label,description,requires_action,sort_order) VALUES (?,?,?,?,?)");
+    foreach ($reasons as $r) $rst->execute($r);
+
+    $dirLookup = $pdo->prepare('SELECT id FROM directorates WHERE LOWER(name)=LOWER(?) OR LOWER(code)=LOWER(?) LIMIT 1');
+    $offices = [
+        ['CP_HRM', 'CP/HRM', 'Human Resource'],
+        ['DIR_HRA', 'Director/HRA', 'Human Resource'],
+        ['DIR_LEGAL', 'Director Legal', 'Legal'],
+        ['CP_LEGAL', 'CP/Legal', 'Legal'],
+    ];
+    $ost = $pdo->prepare("INSERT IGNORE INTO fm_destination_offices
+        (code,name,directorate_id,directorate_name) VALUES (?,?,?,?)");
+    foreach ($offices as [$code, $name, $directorate]) {
+        $dirLookup->execute([$directorate, $directorate]);
+        $dirId = (int)$dirLookup->fetchColumn();
+        $dirLookup->closeCursor();
+        $ost->execute([$code, $name, $dirId ?: null, $directorate]);
+    }
 
     if (function_exists('fm_default_permissions')) {
         foreach (fm_default_permissions() as $role => $perms) {

@@ -271,9 +271,9 @@ include __DIR__ . '/../includes/header.php';
       <label>Intake <span class="cr-required">Required</span><input name="intake" required value="<?= e($edit['intake'] ?? '') ?>" placeholder="e.g. 2026 Intake 1"></label>
       <label>Directorate<select name="directorate_id" id="cr-directorate"><option value="">— select —</option><?php foreach ($ref['directorates'] as $d): ?><option value="<?= (int)$d['id'] ?>"<?= (int)($edit['directorate_id'] ?? 0)===(int)$d['id']?' selected':'' ?>><?= e($d['name']) ?></option><?php endforeach; ?></select><input type="hidden" name="directorate_name" value="<?= e($edit['directorate'] ?? '') ?>"></label>
       <label>Units <span class="muted">(select any)</span><select name="unit_ids[]" multiple size="5" class="cr-units"><?php
-        $selectedUnits = array_column($edit['units'] ?: [], 'unit_id');
+        $selectedUnits = array_column($edit['units'] ?? [], 'unit_id');
         foreach ($ref['units'] as $u): ?><option value="<?= (int)$u['id'] ?>"<?= in_array((int)$u['id'], array_map('intval',$selectedUnits), true)?' selected':'' ?>><?= e($u['name']) ?><?= $u['directorate']?' — '.e($u['directorate']):'' ?></option><?php endforeach; ?></select></label>
-      <label class="cr-wide">Additional units <span class="muted">(not in the registry — separate with ;)</span><input name="units" value="<?= e(implode('; ', array_filter(array_column($edit['units'] ?: [], 'unit_name'), static fn($n) => $n))) ?>" placeholder="e.g. ICT; Finance"></label>
+      <label class="cr-wide">Additional units <span class="muted">(not in the registry — separate with ;)</span><input name="units" value="<?= e(implode('; ', array_filter(array_column($edit['units'] ?? [], 'unit_name'), static fn($n) => $n))) ?>" placeholder="e.g. ICT; Finance"></label>
       <label>Start date <span class="cr-required">Required</span><input type="date" name="start_date" id="cr-start" required value="<?= e($edit['start_date'] ?? date('Y-m-d')) ?>"></label>
       <label>End date <span class="cr-required">Required</span><input type="date" name="end_date" required value="<?= e($edit['end_date'] ?? date('Y-m-d')) ?>"></label>
       <label>Status<select name="status"><?php foreach (TRAINING_STATUSES as $v=>$l): ?><option value="<?= e($v) ?>"<?= ($edit['status'] ?? 'pending')===$v?' selected':'' ?>><?= e($l) ?></option><?php endforeach; ?></select></label>

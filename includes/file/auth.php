@@ -65,6 +65,7 @@ const FM_PERMISSIONS = [
     'fm.alert.view', 'fm.report.view', 'fm.report.export', 'fm.audit.view',
     'fm.user.manage', 'fm.settings.manage', 'fm.transfer.manage',
     'fm.request.view', 'fm.request.manage', 'fm.request.dispatch', 'fm.request.return',
+    'fm.office.manage', 'fm.office.forward', 'fm.office.action',
 ];
 
 /** Default grant matrix. Stored in fm_permissions and editable by Super Admin. */
@@ -79,10 +80,11 @@ function fm_default_permissions(): array {
     /* Registry officers approve, release and receive personnel-file requests
        for the files they hold. Read-only and inventory roles only view them. */
     $requestOfficer = ['fm.request.manage', 'fm.request.dispatch', 'fm.request.return'];
+    $officeAction = ['fm.office.forward', 'fm.office.action'];
     return [
         'fm_super_admin' => $all,
         'fm_hr_records_admin' => array_values(array_diff($all, [
-            'fm.settings.manage', 'fm.user.manage', 'fm.movement.approve',
+            'fm.settings.manage', 'fm.user.manage', 'fm.movement.approve', 'fm.office.manage',
         ])),
         'fm_registry_incharge' => array_values(array_diff($all, [
             // The overall in-charge controls every registry but does not own
@@ -93,28 +95,28 @@ function fm_default_permissions(): array {
             'fm.file.register', 'fm.file.edit', 'fm.registry.ap',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.report.export',
-        ]),
+        ], $officeAction),
         'fm_oc_open' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.open',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.report.export',
-        ]),
+        ], $officeAction),
         'fm_oc_confidential' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.confidential',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.report.export',
-        ]),
+        ], $officeAction),
         'fm_oc_pension' => array_merge($read, $requestOfficer, [
             'fm.file.register', 'fm.file.edit', 'fm.registry.pension',
             'fm.movement.create', 'fm.movement.return', 'fm.document.upload',
             'fm.document.download', 'fm.inventory.verify', 'fm.transfer.manage',
             'fm.report.export',
-        ]),
+        ], $officeAction),
         'fm_movement_officer' => array_merge($read, [
             'fm.movement.create', 'fm.movement.dispatch', 'fm.movement.return',
             'fm.institution.manage', 'fm.report.export',
             'fm.request.dispatch', 'fm.request.return',
-        ]),
+        ], $officeAction),
         'fm_inventory_officer' => array_merge($read, [
             'fm.storage.manage', 'fm.inventory.verify', 'fm.file.edit',
             'fm.file.qr', 'fm.report.export',
@@ -481,6 +483,12 @@ function fm_file_action_label(string $type): string {
         'request_return_confirmed' => 'Requester confirmed return',
         'request_returned' => 'File returned from request',
         'request_cancelled' => 'File request cancelled',
+        'office_forwarded' => 'File forwarded to office',
+        'office_action_recorded' => 'Office action recorded',
+        'office_forwarded_on' => 'File forwarded to another office',
+        'office_returned' => 'File returned to registry',
+        'movement_reason_added' => 'Movement reason registered',
+        'destination_office_added' => 'Destination office registered',
     ];
     return $labels[$type] ?? ucwords(str_replace('_', ' ', $type));
 }
@@ -539,6 +547,74 @@ function fm_notify_file_action(int $fileId, string $type, string $details, ?stri
                 'target_user_id' => $uid,
                 'kind' => 'file_action',
                 'link' => '/file/file.php?id=' . $fileId,
+                'created_by' => $actorId ?: null,
+            ]);
+        }
+    } catch (\Throwable $e) { /* notifications never block a file action */ }
+}
+
+/** Users assigned to act on files held by an office. */
+function fm_office_recipients(int $officeId, int $actorId): array {
+    try {
+        $st = db()->prepare("SELECT DISTINCT u.id, u.full_name FROM fm_office_users ou
+                             JOIN users u ON u.id=ou.user_id
+                             WHERE ou.office_id=? AND ou.can_action=1 ORDER BY u.id");
+        $st->execute([$officeId]);
+        $out = [];
+        foreach ($st->fetchAll() as $row) {
+            if ((int)$row['id'] !== $actorId) $out[] = (int)$row['id'];
+        }
+        return $out;
+    } catch (\Throwable $e) {
+        return [];
+    }
+}
+
+/**
+ * Notify the office that currently owns the next action on a forwarded file.
+ * When no office contact has been assigned, the registry in-charge and
+ * superadmins receive the notification instead.
+ */
+function fm_notify_office_action(int $fileId, int $officeId, string $type, string $details,
+                                 ?string $reference, int $actorId, string $actorName, ?int $movementId = null): void {
+    try {
+        $st = db()->prepare("SELECT f.file_no, f.registry_code, e.full_name, o.name AS office_name
+                             FROM fm_files f
+                             JOIN employees e ON e.id=f.employee_id
+                             LEFT JOIN fm_destination_offices o ON o.id=?
+                             WHERE f.id=?");
+        $st->execute([$officeId, $fileId]);
+        $row = $st->fetch();
+        if (!$row) return;
+        $st->closeCursor();
+
+        $recipients = fm_office_recipients($officeId, $actorId);
+        if (!$recipients) {
+            $fallback = db()->prepare("SELECT DISTINCT u.id FROM users u
+                                       LEFT JOIN fm_user_roles ur ON ur.user_id=u.id
+                                       WHERE u.role='superadmin' OR ur.role_code='fm_registry_incharge'
+                                       ORDER BY u.id");
+            $fallback->execute();
+            foreach ($fallback->fetchAll(PDO::FETCH_COLUMN) as $uid) {
+                $uid = (int)$uid;
+                if ($uid !== $actorId) $recipients[] = $uid;
+            }
+            $fallback->closeCursor();
+        }
+
+        $label = fm_file_action_label($type);
+        $subject = (string)$row['file_no'] . ' — ' . (string)$row['full_name'];
+        $message = $label . ' by ' . ($actorName ?: 'System') . ' on ' . $subject;
+        if (!empty($row['office_name'])) $message .= ' for ' . $row['office_name'];
+        if ($details !== '') $message .= '. ' . $details;
+        if ($reference !== null && $reference !== '') $message .= ' (Ref: ' . $reference . '.)';
+        $link = $movementId ? '/file/office-flow.php?movement=' . $movementId : '/file/file.php?id=' . $fileId;
+
+        foreach (array_unique($recipients) as $uid) {
+            notify('Office action required: ' . $label . ' — ' . (string)$row['file_no'], $message, 'user', [
+                'target_user_id' => $uid,
+                'kind' => 'file_action',
+                'link' => $link,
                 'created_by' => $actorId ?: null,
             ]);
         }

@@ -123,9 +123,10 @@ fm_heading('Digital Document Store',
   <div class="fm-card-body tight">
     <?php if (!$rows): ?><div class="fm-empty"><strong>No documents found</strong>Upload a PDF or approved image to begin.</div><?php else: ?>
     <div class="fm-table-wrap"><table class="fm-table">
-      <thead><tr><th>Title</th><th>File</th><th>Officer</th><th>Category</th><th>Version</th><th>Uploaded</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Document ID</th><th>Title</th><th>File</th><th>Officer</th><th>Category</th><th>Version</th><th>Uploaded</th><th>Actions</th></tr></thead>
       <tbody><?php foreach ($rows as $d): ?>
-        <tr><td><strong><?= e((string)$d['title']) ?></strong>
+        <tr><td style="font-family:monospace;font-size:11px;white-space:nowrap"><?= e((string)($d['document_uid'] ?: '—')) ?></td>
+          <td><strong><?= e((string)$d['title']) ?></strong>
               <div style="font-size:11px;color:var(--fm-muted)"><?= e((string)$d['original_name']) ?> · <?= number_format((int)$d['size_bytes']) ?> bytes</div></td>
           <td><?= e((string)$d['file_no']) ?></td><td><?= e((string)$d['full_name']) ?></td>
           <td><?= e(FM_DOC_CATEGORIES[$d['category']] ?? (string)$d['category']) ?></td>

@@ -2,7 +2,7 @@
 
 ## Installation, Configuration and Administration Guide
 
-**Version:** 1.0 (schema v24)  
+**Version:** 1.1 (schema v27)  
 **Classification:** Internal Use — Uganda Police Force  
 **Applies to:** HRAS Human Resource Administration System (existing installation)
 
@@ -75,10 +75,10 @@ php tools/file_migrate.php --status
 
 `fm_init_schema()` is also called idempotently on every module request, so the first File Management page load installs the schema automatically. The explicit CLI command is recommended for deployments so failures are visible.
 
-- 29 `fm_*` tables are created in the **same** `hras` database.
-- Seed data: four registries, rank-to-registry rules, external institutions, default role permissions and runtime settings.
+- 35 `fm_*` tables are created in the **same** HRAS database.
+- Seed data: four registries, rank-to-registry rules, external institutions, registered movement reasons, destination offices, default role permissions and runtime settings.
 - **No sample files, personnel or accounts are created.**
-- `schema_migrations` records version `24`; existing HRAS schema version `23` is untouched.
+- `schema_migrations` records the module's version `27`; HRAS core tables remain on their own schema version.
 
 ### 3.3 Rollback (destructive)
 
@@ -154,9 +154,11 @@ The dashboard also runs a safe, de-duplicated alert scan on load.
 | OC Open Registry | Open Registry only |
 | OC Confidential | Confidential Registry only |
 | OC Pension | Pension Registry, including transfers |
-| File Movement Officer | Movement request, dispatch, return, institutions |
+| File Movement Officer | Movement request, dispatch, return, institutions, office forwarding |
 | Inventory Officer | Storage hierarchy, QR labels, physical verification |
 | Authorised Reader | Read-only across ordinary registries |
+
+`fm.office.manage` is restricted to Super Administrator and Overall Registry In-Charge. `fm.office.forward` and `fm.office.action` are granted to registry in-charge, OC, movement-officer and superadmin roles by default, and can be refined in the permission matrix. Individual users may also be assigned to a registered office so notifications and office actions target the right people.
 
 The command structure is **Overall Registry In-Charge → four Officers-in-Charge (OC AP, OC Open Registry, OC Confidential, OC Pension)**. OC roles are strictly registry-scoped. Confidential Registry access is **never inherited** by an OC of another registry — it requires `OC Confidential` or the Overall Registry In-Charge role.
 
@@ -242,7 +244,7 @@ Request (pending) → Approve → Dispatch → Acknowledge → Return to home re
 
 ### 8.7 Digital documents
 
-`Digital Documents` uploads PDF/PNG/JPG files after extension, declared MIME, detected MIME and signature validation. Content is encrypted before being written outside the web root. New uploads of the same category create a new version and supersede the previous one. Preview, download and every access are audited.
+`Digital Documents` uploads PDF/PNG/JPG files after extension, declared MIME, detected MIME and signature validation. Content is encrypted before being written outside the web root. New uploads of the same category create a new version and supersede the previous one. Each document receives a unique public ID (`DOC/YEAR/XXXXXXXXXX`) stored in `fm_documents.document_uid`, shown in the register, document detail and file detail. The file detail page shows both the **current document count** and the **total documents ever added**, including superseded versions. Preview, download and every access are audited.
 
 ### 8.8 Pension transfers
 
@@ -273,6 +275,18 @@ File Management staff process requests at `/file/requests.php` using `fm.request
 ### 8.13 Transfer reason and responsibility master data
 
 New transfer requests use a fixed reason vocabulary (Normal, Reversion, Upgrade, Investigation). The selected `responsibility_id` references the `responsibilities` master table, which only the Super Administrator maintains at `/responsibilities.php`; other users see active entries in the transfer form. Responsibilities referenced by a transfer cannot be deleted, only deactivated.
+
+### 8.14 Registry-recorded office forwarding (v27)
+
+`Office File Flow` (`/file/office-flow.php`) adds a second movement path that does **not** start with a personnel file request:
+
+- `Office Flow Setup` (`fm.office.manage`) maintains `fm_movement_reasons` (Loan Application, Transfer, Study Leave, Study Permission, Medical, Disciplinary, Other) and `fm_destination_offices` (including CP/HRM, Director/HRA, Director Legal and CP/Legal), grouped under directorates.
+- Users assigned in `fm_office_users` receive the action notification for their office; if no user is assigned, the notification falls back to the registry in-charge and superadmins.
+- A registry user with `fm.office.forward` opens a file held `in_registry`, selects a recorded reason and destination office, and forwards it directly. The service creates an approved and dispatched internal movement in one atomic step, stamps the reason/office on `fm_movements`, and writes the first `fm_movement_office_actions` row.
+- The current office records **unactioned**, **actioned** or **optional** plus notes (`fm.office.action`), and may forward the file to another registered office (`fm.office.forward`). Every handover keeps a separate chain row with from/to office, actor, timestamps, status and notes. The current row has `is_current=1`; the file's `current_location` is always updated to the exact office and movement reference.
+- Notifications are targeted to the office that owns the next action. Registry staff can see every active file and exact location; an assigned office user sees only files currently held by their office.
+- The chain closes when an authorised registry user confirms return. `fm_office_flow_return()` delegates to the mandatory `fm_return_movement()` workflow, restores home storage, marks the last office action returned and clears `current_office_id`.
+- Reason, current office, action status and notes are also shown on the file detail and movement detail pages, so registry monitoring does not require opening the office workspace.
 
 ---
 

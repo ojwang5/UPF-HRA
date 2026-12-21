@@ -12,10 +12,15 @@ require_once dirname(__DIR__) . '/includes/file/auth.php';
 
 $command = $argv[1] ?? 'install';
 $pdo = db();
+$fmTableNames = static function (PDO $pdo): array {
+    $sql = db_is_sqlite($pdo)
+        ? "SELECT name FROM sqlite_master WHERE type='table' AND substr(name,1,3)='fm_' ORDER BY name"
+        : "SHOW TABLES LIKE 'fm\\_%'";
+    return $pdo->query($sql)->fetchAll(PDO::FETCH_COLUMN);
+};
 
 if ($command === '--status') {
-    $tables = [];
-    foreach ($pdo->query("SHOW TABLES LIKE 'fm\\_%'")->fetchAll(PDO::FETCH_NUM) as $row) $tables[] = $row[0];
+    $tables = $fmTableNames($pdo);
     $v = $pdo->query("SELECT MAX(version) FROM schema_migrations")->fetchColumn();
     echo "File Management schema version: " . FM_SCHEMA_VERSION . "\n";
     echo "Installed schema version:      " . ($v === false || $v === null ? 'none' : $v) . "\n";
@@ -44,8 +49,7 @@ if ($command !== 'install') {
 }
 
 fm_init_schema($pdo);
-$tables = [];
-foreach ($pdo->query("SHOW TABLES LIKE 'fm\\_%'")->fetchAll(PDO::FETCH_NUM) as $row) $tables[] = $row[0];
+$tables = $fmTableNames($pdo);
 echo "File Management schema installed/verified at version " . FM_SCHEMA_VERSION . ".\n";
 echo count($tables) . " module tables present.\n";
 echo "No sample files, personnel or accounts were created.\n";

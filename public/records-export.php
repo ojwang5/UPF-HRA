@@ -2,12 +2,16 @@
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/communications.php';
+require_once __DIR__ . '/../includes/training_data.php';
+require_once __DIR__ . '/../includes/training_upload.php';
 $user = require_login();
 $pdo  = db();
 [$scopeW, $scopeP] = scope_where($user, 'e');
 
 $module = $_GET['module'] ?? '';
-if ($module !== 'courses' && role_rank($user['role']) < role_rank('post_commander')) {
+if ($module === 'course_records') {
+    // Any logged-in user may read the course-level registry and export it.
+} elseif ($module !== 'courses' && role_rank($user['role']) < role_rank('post_commander')) {
     http_response_code(403);
     exit('Access denied.');
 }
@@ -20,6 +24,78 @@ function csv_begin(string $filename) {
     $out = fopen('php://output', 'w');
     fprintf($out, chr(0xEF).chr(0xBB).chr(0xBF));
     return $out;
+}
+
+if ($module === 'course_records') {
+    $where = ['1=1'];
+    $params = [];
+    $q = trim((string)($_GET['q'] ?? ''));
+    if ($q !== '') {
+        $like = '%'.strtolower($q).'%';
+        $where[] = "(LOWER(cr.course_name) LIKE ? OR LOWER(cr.school) LIKE ? OR LOWER(cr.intake) LIKE ?
+                     OR LOWER(COALESCE(cr.directorate,'')) LIKE ? OR LOWER(COALESCE(cr.code,'')) LIKE ?)";
+        $params = array_merge($params, [$like, $like, $like, $like, $like]);
+    }
+    foreach (['course' => 'cr.course_name', 'school' => 'cr.school'] as $key => $col) {
+        $v = trim((string)($_GET[$key] ?? ''));
+        if ($v !== '') { $where[] = "LOWER($col)=LOWER(?)"; $params[] = $v; }
+    }
+    $dirF = trim((string)($_GET['directorate'] ?? ''));
+    if ($dirF !== '') { $where[] = "LOWER(COALESCE(cr.directorate,''))=LOWER(?)"; $params[] = $dirF; }
+    $unitF = trim((string)($_GET['unit'] ?? ''));
+    if ($unitF !== '') {
+        $where[] = 'EXISTS (SELECT 1 FROM course_record_units cru WHERE cru.course_record_id=cr.id AND LOWER(cru.unit_name)=LOWER(?))';
+        $params[] = $unitF;
+    }
+    $statusF = strtolower(trim((string)($_GET['status'] ?? '')));
+    if (isset(TRAINING_STATUSES[$statusF])) { $where[] = 'cr.status=?'; $params[] = $statusF; }
+    $dateFrom = valid_date((string)($_GET['date_from'] ?? '')) ? (string)$_GET['date_from'] : '';
+    $dateTo   = valid_date((string)($_GET['date_to'] ?? '')) ? (string)$_GET['date_to'] : '';
+    if ($dateFrom !== '') { $where[] = 'cr.end_date>=?'; $params[] = $dateFrom; }
+    if ($dateTo !== '') { $where[] = 'cr.start_date<=?'; $params[] = $dateTo; }
+
+    $sortMap = [
+        'course' => 'cr.course_name', 'school' => 'cr.school', 'intake' => 'cr.intake',
+        'directorate' => "COALESCE(cr.directorate,'')", 'status' => 'cr.status',
+        'code' => "COALESCE(cr.code,'')", 'end' => 'cr.end_date',
+        'start' => 'cr.start_date',
+    ];
+    $sortKey = strtolower(trim((string)($_GET['sort'] ?? 'start')));
+    if (!isset($sortMap[$sortKey])) $sortKey = 'start';
+    $sortDir = strtolower(trim((string)($_GET['dir'] ?? 'desc'))) === 'asc' ? 'ASC' : 'DESC';
+
+    $stmt = $pdo->prepare("SELECT cr.*,
+        (SELECT GROUP_CONCAT(cru.unit_name, ', ') FROM course_record_units cru WHERE cru.course_record_id=cr.id) AS unit_names,
+        (SELECT COUNT(*) FROM on_courses oc WHERE oc.course_record_id=cr.id) AS officers,
+        (SELECT GROUP_CONCAT(crm.name SEPARATOR '; ') FROM course_record_management crm WHERE crm.course_record_id=cr.id) AS management_names
+        FROM course_records cr
+        WHERE ".implode(' AND ', $where)."
+        ORDER BY {$sortMap[$sortKey]} $sortDir, cr.start_date DESC, cr.intake ASC
+        LIMIT 5000");
+    $stmt->execute($params);
+    $rows = [];
+    foreach ($stmt as $r) {
+        $rows[] = [
+            $r['code'], $r['course_name'], $r['course_nature'], $r['school'], $r['place'],
+            $r['intake'], $r['directorate'], $r['unit_names'], $r['start_date'], $r['end_date'],
+            $r['duration_days'], $r['sponsor'], $r['status'], (int)$r['officers'],
+            $r['management_names'], $r['notes'], $r['created_at'],
+        ];
+    }
+    $headers = ['code','course_name','course_nature','school','place','intake','directorate','units',
+                'start_date','end_date','duration_days','sponsor','status','officers',
+                'management_names','notes','created_at'];
+    $format = strtolower((string)($_GET['format'] ?? 'csv'));
+    if ($format === 'xlsx') {
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="course-records-'.$today.'.xlsx"');
+        echo training_xlsx_bytes(array_merge([$headers], $rows), 'Course Records');
+        exit;
+    }
+    $out = csv_begin('course-records-'.$today.'.csv');
+    fputcsv($out, $headers);
+    foreach ($rows as $r) fputcsv($out, $r);
+    fclose($out); exit;
 }
 
 if ($module === 'courses') {

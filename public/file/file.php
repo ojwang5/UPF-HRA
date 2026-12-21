@@ -39,6 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $timeline = fm_file_timeline($id);
 $fileNotifications = fm_file_notifications($id, $user);
 $documents = fm_documents_for($id, true);
+$docCounts = fm_document_counts($id);
 $movements = fm_movements_query(['term' => (string)$file['file_no'], 'limit' => 100], $user);
 $movements = array_values(array_filter($movements, fn($m) => (int)$m['file_id'] === $id));
 $boxes = db()->query("SELECT b.id, b.code, rm.registry_code, rm.code room_code, cb.code cabinet_code,
@@ -65,8 +66,11 @@ if ($file['registry_code'] === 'confidential') {
 
 fm_page_start('File ' . $file['file_no'], 'registry_' . $file['registry_code'], $user);
 fm_heading($file['file_no'] . ' — ' . $file['full_name'],
-    personnel_label($file) . ' · ' . fm_registry_name((string)$file['registry_code']),
-    '<a class="fm-btn fm-btn-outline" href="javascript:window.print()">Print record</a>'
+    personnel_label($file) . ' · ' . fm_registry_name((string)$file['registry_code'])
+        . ' · ' . $docCounts['current'] . ' current document(s) / ' . $docCounts['total'] . ' total',
+    (fm_can('fm.office.forward', $file['registry_code'], $user) && $file['status'] === 'in_registry'
+        ? '<a class="fm-btn fm-btn-primary" href="/file/office-flow.php?view=forward">Forward to office</a> ' : '')
+        . '<a class="fm-btn fm-btn-outline" href="javascript:window.print()">Print record</a>'
 );
 ?>
 
@@ -168,13 +172,18 @@ fm_heading($file['file_no'] . ' — ' . $file['full_name'],
       <div class="fm-card-body tight">
         <?php if (!$movements): ?><div class="fm-empty">No movement recorded.</div><?php else: ?>
         <div class="fm-table-wrap"><table class="fm-table">
-          <thead><tr><th>Reference</th><th>Destination</th><th>Dispatch</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Reference</th><th>Destination</th><th>Reason</th><th>Dispatch</th><th>Status</th><th></th></tr></thead>
           <tbody><?php foreach ($movements as $m): ?>
             <tr><td><strong><?= e((string)$m['ref']) ?></strong></td>
               <td><?= e((string)$m['destination_label']) ?></td>
+              <td><?= e((string)($m['reason_label'] ?: '—')) ?></td>
               <td><?= e((string)$m['dispatch_date']) ?></td>
               <td><?= fm_movement_badge((string)$m['status']) ?></td>
-              <td><a href="/file/movement.php?id=<?= (int)$m['id'] ?>">Open</a></td></tr>
+              <td style="white-space:nowrap"><a href="/file/movement.php?id=<?= (int)$m['id'] ?>">Open</a>
+                <?php if (!empty($m['reason_label']) && (fm_can('fm.office.action', $file['registry_code'], $user) || fm_can('fm.office.manage', null, $user))): ?>
+                  · <a href="/file/office-flow.php?movement=<?= (int)$m['id'] ?>">Office flow</a>
+                <?php endif; ?>
+              </td></tr>
           <?php endforeach; ?></tbody>
         </table></div>
         <?php endif; ?>
@@ -183,6 +192,7 @@ fm_heading($file['file_no'] . ' — ' . $file['full_name'],
 
     <section class="fm-card">
       <div class="fm-card-head"><h2>Digital documents</h2>
+        <span class="badge badge-slate"><?= (int)$docCounts['current'] ?> current · <?= (int)$docCounts['total'] ?> total</span>
         <?php if (fm_can('fm.document.upload', $file['registry_code'], $user)): ?>
           <a class="fm-btn fm-btn-outline fm-btn-sm" href="/file/documents.php?file_id=<?= $id ?>">Manage</a>
         <?php endif; ?>
@@ -192,7 +202,8 @@ fm_heading($file['file_no'] . ' — ' . $file['full_name'],
         <table class="fm-mini-table">
           <?php foreach ($documents as $d): ?>
           <tr><td><a href="/file/document.php?action=preview&id=<?= (int)$d['id'] ?>"><?= e((string)$d['title']) ?></a>
-              <span class="badge badge-slate">v<?= (int)$d['version'] ?></span></td>
+              <span class="badge badge-slate">v<?= (int)$d['version'] ?></span>
+              <div style="font-size:10px;font-family:monospace;color:var(--fm-muted)"><?= e((string)($d['document_uid'] ?: '—')) ?></div></td>
               <td><?= e((string)($d['category'] ?? '')) ?></td></tr>
           <?php endforeach; ?>
         </table>
