@@ -78,14 +78,14 @@ $importScopeW = $module === 'courses' ? '1=1' : $scopeW;
 $importScopeP = $module === 'courses' ? [] : $scopeP;
 
 /* ── Reference data ───────────────────────────────────────────────── */
-$allPosts = $pdo->query("SELECT p.id, p.name, s.name AS sta, d.name AS div, r.name AS reg
+$allPosts = $pdo->query("SELECT p.id, p.name, s.name AS sta, d.name AS division_name, r.name AS reg
                          FROM posts p
                          JOIN stations s ON s.id=p.station_id
                          JOIN divisions d ON d.id=s.division_id
                          JOIN regions r ON r.id=d.region_id
-                         ORDER BY reg, div, sta, p.name")->fetchAll();
+                         ORDER BY reg, division_name, sta, p.name")->fetchAll();
 $postMap = [];
-foreach ($allPosts as $p) $postMap[(int)$p['id']] = "{$p['reg']} › {$p['div']} › {$p['sta']} › {$p['name']}";
+foreach ($allPosts as $p) $postMap[(int)$p['id']] = "{$p['reg']} › {$p['division_name']} › {$p['sta']} › {$p['name']}";
 $validDirs  = $pdo->query("SELECT name FROM directorates WHERE active=1 ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
 $validUnits = $pdo->query("SELECT u.name FROM units u JOIN directorates d ON d.id=u.directorate_id WHERE u.active=1 ORDER BY u.name")->fetchAll(PDO::FETCH_COLUMN);
 
@@ -403,7 +403,7 @@ include __DIR__ . '/../includes/header.php';
         <td style="font-family:monospace;font-weight:700;color:var(--primary)"><?= (int)$p['id'] ?></td>
         <td><?= e($p['name']) ?></td>
         <td class="muted" style="font-size:12px"><?= e($p['sta']) ?></td>
-        <td class="muted" style="font-size:12px"><?= e($p['div']) ?></td>
+        <td class="muted" style="font-size:12px"><?= e($p['division_name']) ?></td>
         <td class="muted" style="font-size:12px"><?= e($p['reg']) ?></td>
       </tr>
       <?php endforeach; ?>

@@ -83,6 +83,9 @@ function db_schema_current(PDO $pdo): bool {
         if ($v < HRAS_SCHEMA_VERSION) return $GLOBALS['hras_schema_current'][$key] = false;
         // Confirm the core login table still exists without running all DDL.
         $pdo->query("SELECT 1 FROM users LIMIT 1")->fetchColumn();
+        // Confirm the latest course enrolment link exists too. A failed migration
+        // can otherwise leave the version marked applied while queries fail.
+        $pdo->query("SELECT course_record_id FROM on_courses LIMIT 1")->fetchColumn();
         return $GLOBALS['hras_schema_current'][$key] = true;
     } catch (Throwable $e) {
         return $GLOBALS['hras_schema_current'][$key] = false;
@@ -506,6 +509,7 @@ function schema_statements(): array {
             school VARCHAR(255) NULL,
             place VARCHAR(255) NULL,
             intake VARCHAR(191) NULL,
+            course_record_id INT UNSIGNED NULL,
             start_date VARCHAR(10) NOT NULL,
             end_date VARCHAR(10) NOT NULL,
             duration_days INT NULL,
@@ -517,6 +521,7 @@ function schema_statements(): array {
             completed_at DATETIME NULL,
             KEY idx_on_courses_status_dates (status, start_date, end_date),
             KEY idx_on_courses_employee_name (employee_id, course_name),
+            KEY idx_on_courses_record (course_record_id),
             CONSTRAINT chk_on_courses_status CHECK (status IN ('pending','ongoing','halted','completed')),
             CONSTRAINT fk_on_courses_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
             CONSTRAINT fk_on_courses_creator FOREIGN KEY (created_by) REFERENCES users(id)
@@ -927,11 +932,9 @@ function migrate(PDO $pdo): void {
        working. The course record itself owns the frozen intake management. */
     if (!$exists("SELECT COUNT(*) FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='on_courses' AND COLUMN_NAME='course_record_id'")) {
-        try {
-            $pdo->exec($sqlite
-                ? "ALTER TABLE on_courses ADD COLUMN course_record_id INTEGER NULL"
-                : "ALTER TABLE on_courses ADD COLUMN course_record_id INT UNSIGNED NULL AFTER intake");
-        } catch (\Throwable $e) { /* DDL restrictions are reported by the migration CLI */ }
+        $pdo->exec($sqlite
+            ? "ALTER TABLE on_courses ADD COLUMN course_record_id INTEGER NULL"
+            : "ALTER TABLE on_courses ADD COLUMN course_record_id INT UNSIGNED NULL AFTER intake");
     }
     if (!$exists("SELECT COUNT(*) FROM information_schema.STATISTICS
                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='on_courses' AND INDEX_NAME='idx_on_courses_record'")) {

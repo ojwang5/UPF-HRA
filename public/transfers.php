@@ -12,7 +12,7 @@ $pdo  = db();
 // Warn destination commanders and declare overdue officers AWOL (14-day rule).
 run_transfer_reporting_watch($pdo);
 
-// â”€â”€ Reference data for the forms â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+//  Reference data for the forms 
 $regions  = $pdo->query("SELECT id, name FROM regions ORDER BY name")->fetchAll();
 $divisions = $pdo->query("SELECT id, region_id, name FROM divisions ORDER BY name")->fetchAll();
 $stations = $pdo->query("SELECT id, division_id, name FROM stations ORDER BY name")->fetchAll();
@@ -24,7 +24,7 @@ $responsibilities = $pdo->query("SELECT id, name FROM responsibilities WHERE act
 /** Fixed reason vocabulary for every new transfer request. */
 $transferReasons = ['Normal', 'Reversion', 'Upgrade', 'Investigation'];
 
-/* â”€â”€ Transfer helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/*  Transfer helpers  */
 function transfer_emp_label(PDO $pdo, int $eid): string {
     return personnel_label_by_id($pdo, $eid);
 }
@@ -35,11 +35,11 @@ function transfer_from_label(PDO $pdo, array $t): string {
         foreach ([['regions','from_region_id'],['divisions','from_division_id'],['stations','from_station_id'],['posts','from_post_id']] as [$tbl,$col]) {
             if (!empty($t[$col])) $parts[] = $pdo->query("SELECT name FROM $tbl WHERE id=".(int)$t[$col])->fetchColumn();
         }
-        return implode(' â€º ', $parts) ?: 'â€”';
+        return implode('  ', $parts) ?: ' ';
     }
     $dir  = !empty($t['from_directorate_id']) ? $pdo->query("SELECT name FROM directorates WHERE id=".(int)$t['from_directorate_id'])->fetchColumn() : null;
     $unit = !empty($t['from_unit_id'])        ? $pdo->query("SELECT name FROM units WHERE id=".(int)$t['from_unit_id'])->fetchColumn()        : null;
-    return trim(($dir ?: 'Directorate').' â€º '.($unit ?: ''), ' â€º') ?: 'â€”';
+    return trim(($dir ?: 'Directorate').'  '.($unit ?: ''), ' ') ?: ' ';
 }
 
 function transfer_to_label(PDO $pdo, array $t): string {
@@ -48,11 +48,11 @@ function transfer_to_label(PDO $pdo, array $t): string {
         foreach ([['regions','to_region_id'],['divisions','to_division_id'],['stations','to_station_id'],['posts','to_post_id']] as [$tbl,$col]) {
             if (!empty($t[$col])) $parts[] = $pdo->query("SELECT name FROM $tbl WHERE id=".(int)$t[$col])->fetchColumn();
         }
-        return implode(' â€º ', $parts) ?: 'â€”';
+        return implode('  ', $parts) ?: '';
     }
     $dir  = !empty($t['to_directorate_id']) ? $pdo->query("SELECT name FROM directorates WHERE id=".(int)$t['to_directorate_id'])->fetchColumn() : null;
     $unit = !empty($t['to_unit_id'])        ? $pdo->query("SELECT name FROM units WHERE id=".(int)$t['to_unit_id'])->fetchColumn()        : null;
-    return trim(($dir ?: 'Directorate').' â€º '.($unit ?: ''), ' â€º') ?: 'â€”';
+    return trim(($dir ?: 'Directorate').'  '.($unit ?: ''), ' ') ?: ' ';
 }
 
 /**
@@ -141,13 +141,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ];
                     log_activity('Requested transfer', 'transfer', 'To post #'.$toPost, $tid, transfer_emp_label($pdo, $eid));
                     $empLabel = e(personnel_label($e));
-                    transfer_notify($pdo, $rec, 'New transfer request â€” '.$empLabel,
+                    transfer_notify($pdo, $rec, 'New transfer request  '.$empLabel,
                         $empLabel.' posted to '.transfer_to_label($pdo, $rec).' (status: pending).', 'transfer', $user['id']);
                     flash('msg', 'Transfer request submitted (hierarchy). Selected users notified.');
                 }
             } else {
                 $toDirId = (int)($_POST['to_directorate_id'] ?? 0);
-                $toUnitId = (int)($_POST['to_unit_id'] ?? 0);
+                $toUnitId = (int)$_POST['to_unit_id'] ?? 0;
                 if (!$toDirId && !$toUnitId) {
                     flash('err', 'Please select a destination directorate or unit.');
                 } else {
@@ -178,7 +178,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ];
                     log_activity('Requested transfer', 'transfer', 'To unit #'.$toUnitId, $tid, transfer_emp_label($pdo, $eid));
                     $empLabel = e(personnel_label($e));
-                    transfer_notify($pdo, $rec, 'New transfer request â€” '.$empLabel,
+                    transfer_notify($pdo, $rec, 'New transfer request ” '.$empLabel,
                         $empLabel.' posted to '.transfer_to_label($pdo, $rec).' (status: pending).', 'transfer', $user['id']);
                     flash('msg', 'Transfer request submitted (directorate). Selected users notified.');
                 }
@@ -192,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ->execute([$newStatus, $user['id'], date('Y-m-d H:i:s'), trim($_POST['notes'] ?? '') ?: null, $id]);
             log_activity(ucfirst($action).'d transfer', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));
             $empLabel = transfer_emp_label($pdo, (int)$t['employee_id']);
-            transfer_notify($pdo, $t, 'Transfer '.$newStatus.' â€” '.$empLabel,
+            transfer_notify($pdo, $t, 'Transfer '.$newStatus.' ” '.$empLabel,
                 $empLabel.' transfer is now '.$newStatus.' (to '.transfer_to_label($pdo, $t).'). Review notes: '.((trim($_POST['notes'] ?? '') !== '') ? trim($_POST['notes']) : 'â€”'),
                 $newStatus === 'approved' ? 'success' : 'warning', $user['id']);
             flash('msg', 'Transfer '.($action==='approve'?'approved':'rejected').'. Parties notified.');
@@ -220,15 +220,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $t = $pdo->query("SELECT * FROM transfers WHERE id=$id")->fetch();
                 log_activity('Executed transfer', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));
                 $empLabel = transfer_emp_label($pdo, (int)$t['employee_id']);
-                transfer_notify($pdo, $t, 'Transfer executed â€” '.$empLabel,
+                transfer_notify($pdo, $t, 'Transfer executed” '.$empLabel,
                     $empLabel.' transferred to '.transfer_to_label($pdo, $t).'. Status: executed (normal). Reporting to the new place of work is expected.', 'success', $user['id']);
-                flash('msg', 'Transfer executed â€” personnel records updated. Parties notified.');
+                flash('msg', 'Transfer executed ” personnel records updated. Parties notified.');
             } else {
                 $pdo->prepare("UPDATE transfers SET status='cancelled' WHERE id=?")->execute([$id]);
                 $t = $pdo->query("SELECT * FROM transfers WHERE id=$id")->fetch();
                 log_activity('Cancelled transfer', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));
                 $empLabel = transfer_emp_label($pdo, (int)$t['employee_id']);
-                transfer_notify($pdo, $t, 'Transfer cancelled â€” '.$empLabel,
+                transfer_notify($pdo, $t, 'Transfer cancelled ” '.$empLabel,
                     $empLabel.' transfer to '.transfer_to_label($pdo, $t).' has been cancelled. Status: cancelled.', 'warning', $user['id']);
                 flash('msg', 'Transfer cancelled. Parties notified.');
             }
@@ -241,15 +241,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $t = $pdo->query("SELECT * FROM transfers WHERE id=$id")->fetch();
             log_activity('Recorded transfer report', 'transfer', (string)$id, $id, transfer_emp_label($pdo, (int)$t['employee_id']));
             $empLabel = transfer_emp_label($pdo, (int)$t['employee_id']);
-            transfer_notify($pdo, $t, 'Reporting confirmed â€” '.$empLabel,
+            transfer_notify($pdo, $t, 'Reporting confirmed ” '.$empLabel,
                 $empLabel.' has reported to '.transfer_to_label($pdo, $t).'. Transfer status: executed (reported).', 'success', $user['id']);
-            flash('msg', 'Reporting confirmed â€” '.$empLabel.' has reported to the new place of work.');
+            flash('msg', 'Reporting confirmed ” '.$empLabel.' has reported to the new place of work.');
         }
     }
     header('Location: /transfers.php'); exit;
 }
 
-// â”€â”€ Data for listing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Data for listing
 $empStmt = $pdo->prepare("SELECT id, service_no, full_name, rank, directorate, unit,
                                  region_id, division_id, station_id, post_id
                           FROM employees e WHERE e.active=1 AND $scopeW ORDER BY " . personnel_order_sql('e'));
@@ -328,14 +328,15 @@ $statStmt = $pdo->prepare("
         COALESCE(SUM(t.status='executed' AND t.report_status='reported'), 0) AS reported,
         COALESCE(SUM(t.status='executed' AND t.report_status='pending' AND t.awol_at IS NOT NULL), 0) AS not_reported,
         COALESCE(SUM(t.status='executed' AND t.report_status='pending' AND t.awol_at IS NULL), 0) AS on_transfer,
-        COALESCE(SUM(t.status='cancelled'), 0) AS cancelled
+        COALESCE(SUM(t.status='cancelled'), 0) AS cancelled,
+        COALESCE(SUM(t.status='rejected'), 0) AS rejected
     FROM transfers t
     JOIN employees e ON e.id=t.employee_id
     WHERE $scopeW
 ");
 $statStmt->execute($scopeP);
 $transferStats = $statStmt->fetch() ?: [];
-foreach (['pending','approved','reported','not_reported','on_transfer','cancelled'] as $key) {
+foreach (['pending','approved','reported','not_reported','on_transfer','cancelled','rejected'] as $key) {
     $transferStats[$key] = (int)($transferStats[$key] ?? 0);
 }
 $pendingCount = $transferStats['pending'];
@@ -345,13 +346,18 @@ $executedCount = $transferStats['on_transfer'] + $transferStats['reported'] + $t
 $page_style = <<<'CSS'
 .transfer-block{border:1px dashed var(--border);border-radius:8px;padding:10px 12px}
 .block-title{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);font-weight:600;margin-bottom:6px}
+.transfer-stat-grid{margin-bottom:12px}
+.transfer-stat-grid .stat{min-height:112px;height:100%}
+.transfer-stat-grid a{height:100%;display:block}
+.transfer-stat-grid .stat.is-active{box-shadow:0 0 0 3px var(--primary)!important;transform:translateY(-2px)}
+.transfer-stat-grid .stat:hover{border-style:solid}
 CSS;
 
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="page-header">
   <div><h1>Transfer Management</h1>
-    <div class="desc">Post personnel between regions, divisions, stations &amp; posts, or between directorates &amp; units Â· <?= $pendingCount ?> pending Â· <?= $approvedCount ?> approved Â· <?= $executedCount ?> executed Â· officers must report within <?= TRANSFER_REPORT_GRACE_DAYS ?> days of an executed transfer or they are declared AWOL and commanders are alerted</div></div>
+    <div class="desc">Post personnel between regions, divisions, stations &amp; posts, or between directorates &amp; units · <?= $pendingCount ?> pending· <?= $approvedCount ?> approved · <?= $executedCount ?> executed · officers must report within <?= TRANSFER_REPORT_GRACE_DAYS ?> days of an executed transfer or they are declared AWOL and commanders are alerted</div></div>
   <div class="action-bar">
     <!-- Scope filter -->
     <details class="form-panel">
@@ -458,18 +464,18 @@ include __DIR__ . '/../includes/header.php';
             <div class="block-title" style="margin-top:8px">To (destination)</div>
             <div class="form-row">
               <div class="form-group"><label>Region</label>
-                <select name="to_region_id" id="tr-to-region"><option value="">â€” select â€”</option>
+                <select name="to_region_id" id="tr-to-region"><option value=""> select â€”</option>
                   <?php foreach ($regions as $r): ?><option value="<?= $r['id'] ?>"><?= e($r['name']) ?></option><?php endforeach; ?>
                 </select>
               </div>
               <div class="form-group"><label>Division</label>
-                <select name="to_division_id" id="tr-to-division"><option value="">â€” select â€”</option></select>
+                <select name="to_division_id" id="tr-to-division"><option value="">select </option></select>
               </div>
               <div class="form-group"><label>Station</label>
-                <select name="to_station_id" id="tr-to-station"><option value="">â€” select â€”</option></select>
+                <select name="to_station_id" id="tr-to-station"><option value=""> select </option></select>
               </div>
               <div class="form-group"><label>Post</label>
-                <select name="to_post_id" id="tr-to-post"><option value="">â€” select â€”</option></select>
+                <select name="to_post_id" id="tr-to-post"><option value=""> select</option></select>
               </div>
             </div>
           </div>
@@ -483,17 +489,19 @@ include __DIR__ . '/../includes/header.php';
             <div class="block-title" style="margin-top:8px">To (destination)</div>
             <div class="form-row">
               <div class="form-group"><label>Directorate</label>
-                <select name="to_directorate_id" id="tr-to-dir"><option value="">â€” none â€”</option>
+                <select name="to_directorate_id" id="tr-to-dir"><option value=""> none</option>
                   <?php foreach ($directorates as $d): ?><option value="<?= $d['id'] ?>"><?= e($d['name']) ?></option><?php endforeach; ?>
                 </select>
               </div>
               <div class="form-group"><label>Unit</label>
-                <select name="to_unit_id" id="tr-to-unit"><option value="">â€” none â€”</option>
+                <select name="to_unit_id" id="tr-to-unit"><option value="">none </option>
                   <?php foreach ($directorates as $d): ?>
                     <optgroup label="<?= e($d['name']) ?>">
-                      <?php foreach ($units as $u) if ((int)$u['directorate_id']===(int)$d['id']): ?>
-                        <option value="<?= $u['id'] ?>"><?= e($u['name']) ?></option>
-                      <?php endif; ?>
+                      <?php foreach ($units as $u): ?>
+                        <?php if ((int)$u['directorate_id'] === (int)$d['id']): ?>
+                          <option value="<?= $u['id'] ?>"><?= e($u['name']) ?></option>
+                        <?php endif; ?>
+                      <?php endforeach; ?>
                     </optgroup>
                   <?php endforeach; ?>
                 </select>
@@ -504,7 +512,7 @@ include __DIR__ . '/../includes/header.php';
           <div class="form-row">
             <div class="form-group"><label>Reason</label>
               <select name="reason" required>
-                <option value="">â€” select reason â€”</option>
+                <option value="">select reason </option>
                 <?php foreach ($transferReasons as $reasonOption): ?>
                   <option value="<?= e($reasonOption) ?>"><?= e($reasonOption) ?></option>
                 <?php endforeach; ?>
@@ -513,9 +521,9 @@ include __DIR__ . '/../includes/header.php';
             <div class="form-group"><label>Responsibility</label>
               <select name="responsibility_id" <?= $responsibilities ? 'required' : '' ?>>
                 <?php if (!$responsibilities): ?>
-                  <option value="0">â€” none configured â€”</option>
+                  <option value="0">none configured</option>
                 <?php else: ?>
-                  <option value="">â€” select responsibility â€”</option>
+                  <option value=""> select responsibility </option>
                   <?php foreach ($responsibilities as $resp): ?>
                     <option value="<?= (int)$resp['id'] ?>"><?= e((string)$resp['name']) ?></option>
                   <?php endforeach; ?>
@@ -540,75 +548,79 @@ include __DIR__ . '/../includes/header.php';
 <?php if ($m=flash('msg')): ?><div class=\"alert alert-success\"><?= e($m) ?></div><?php endif; ?>
 <?php if ($e=flash('err')): ?><div class=\"alert alert-danger\"><?= e($e) ?></div><?php endif; ?>
 
-<div class=\"grid grid-4\" style=\"margin-bottom:12px\">
-  <a href=\"/transfers.php?view=pending\" style=\"text-decoration:none;color:inherit\">
-    <div class=\"stat stat-sick<?= $view==='pending'?' is-active':'' ?>\">
-      <div><div class=\"label\">Pending</div><div class=\"value\"><?= number_format($transferStats['pending']) ?></div><div class=\"hint\">Awaiting review</div></div>
-      <div class=\"icon\" style=\"color:#d97706\"><?= ICO_SEARCH ?></div>
+<div class="transfer-stat-grid grid grid-4">
+  <a href="/transfers.php?view=pending" style="text-decoration:none;color:inherit">
+    <div class="stat stat-sick<?= $view==='pending'?' is-active':'' ?>">
+      <div><div class="label">Pending</div><div class="value"><?= number_format($transferStats['pending']) ?></div><div class="hint">Awaiting review</div></div>
+      <div class="icon" style="color:#d97706"><?= ICO_SEARCH ?></div>
     </div>
   </a>
-  <a href=\"/transfers.php?view=reported\" style=\"text-decoration:none;color:inherit\">
-    <div class=\"stat stat-present<?= $view==='reported'?' is-active':'' ?>\">
-      <div><div class=\"label\">Reported</div><div class=\"value\"><?= number_format($transferStats['reported']) ?></div><div class=\"hint\">Reported to new workplace</div></div>
-      <div class=\"icon\" style=\"color:#16a34a\"><?= ICO_OK ?></div>
+  <a href="/transfers.php?status=approved" style="text-decoration:none;color:inherit">
+    <div class="stat stat-on_course<?= $statusFilter==='approved'?' is-active':'' ?>">
+      <div><div class="label">Approved</div><div class="value"><?= number_format($transferStats['approved']) ?></div><div class="hint">Approved, not yet executed</div></div>
+      <div class="icon" style="color:#059669"><?= ICO_SAVE ?></div>
     </div>
   </a>
-  <a href=\"/transfers.php?view=not_reported\" style=\"text-decoration:none;color:inherit\">
-    <div class=\"stat stat-awol<?= $view==='not_reported'?' is-active':'' ?>\">
-      <div><div class=\"label\">Not Reported</div><div class=\"value\"><?= number_format($transferStats['not_reported']) ?></div><div class=\"hint\">14 days elapsed — AWOL</div></div>
-      <div class=\"icon\" style=\"color:#dc2626\"><?= ICO_REJECT ?></div>
+  <a href="/transfers.php?view=on_transfer" style="text-decoration:none;color:inherit">
+    <div class="stat stat-on_duty<?= $view==='on_transfer'?' is-active':'' ?>">
+      <div><div class="label">On Transfer</div><div class="value"><?= number_format($transferStats['on_transfer']) ?></div><div class="hint">Executed, within <?= TRANSFER_REPORT_GRACE_DAYS ?> days</div></div>
+      <div class="icon" style="color:#0891b2"><?= ICO_SEND ?></div>
     </div>
   </a>
-  <a href=\"/transfers.php?view=on_transfer\" style=\"text-decoration:none;color:inherit\">
-    <div class=\"stat stat-on_duty<?= $view==='on_transfer'?' is-active':'' ?>\">
-      <div><div class=\"label\">On Transfer</div><div class=\"value\"><?= number_format($transferStats['on_transfer']) ?></div><div class=\"hint\">Executed, within 14 days</div></div>
-      <div class=\"icon\" style=\"color:#0891b2\"><?= ICO_SEND ?></div>
+  <a href="/transfers.php?view=reported" style="text-decoration:none;color:inherit">
+    <div class="stat stat-present<?= $view==='reported'?' is-active':'' ?>">
+      <div><div class="label">Reported</div><div class="value"><?= number_format($transferStats['reported']) ?></div><div class="hint">Reported to new workplace</div></div>
+      <div class="icon" style="color:#16a34a"><?= ICO_OK ?></div>
     </div>
   </a>
 </div>
-<div class=\"grid grid-4\" style=\"margin-bottom:12px\">
-  <a href=\"/transfers.php?view=cancelled\" style=\"text-decoration:none;color:inherit\">
-    <div class=\"stat stat-disciplinary<?= $view==='cancelled'?' is-active':'' ?>\">
-      <div><div class=\"label\">Cancelled</div><div class=\"value\"><?= number_format($transferStats['cancelled']) ?></div><div class=\"hint\">Cancelled transfers</div></div>
-      <div class=\"icon\" style=\"color:#7c3aed\"><?= ICO_CANCEL ?></div>
+<div class="transfer-stat-grid grid grid-4">
+  <a href="/transfers.php?view=not_reported" style="text-decoration:none;color:inherit">
+    <div class="stat stat-awol<?= $view==='not_reported'?' is-active':'' ?>">
+      <div><div class="label">Not Reported</div><div class="value"><?= number_format($transferStats['not_reported']) ?></div><div class="hint"><?= TRANSFER_REPORT_GRACE_DAYS ?> days elapsed — AWOL</div></div>
+      <div class="icon" style="color:#dc2626"><?= ICO_REJECT ?></div>
     </div>
   </a>
-  <div class=\"stat stat-on_course\">
-    <div><div class=\"label\">Approved</div><div class=\"value\"><?= number_format($transferStats['approved']) ?></div><div class=\"hint\">Approved, not yet executed</div></div>
-    <div class=\"icon\" style=\"color:#059669\"><?= ICO_SAVE ?></div>
-  </div>
-  <div class=\"stat\" style=\"border-color:var(--border)\">
-    <div><div class=\"label\">Reporting rule</div><div class=\"value\" style=\"font-size:20px\"><?= TRANSFER_REPORT_GRACE_DAYS ?> days</div><div class=\"hint\">To report after execution; then AWOL + commander alert</div></div>
-    <div class=\"icon\" style=\"color:var(--muted)\"><?= ICO_BELL ?></div>
-  </div>
-  <?php if ($view !== ''): ?>
-  <a href=\"/transfers.php\" style=\"text-decoration:none;color:inherit\">
-    <div class=\"stat\" style=\"border-color:var(--primary)\">
-      <div><div class=\"label\">Filter active</div><div class=\"value\" style=\"font-size:18px\"><?= e(ucwords(str_replace('_',' ',$view))) ?></div><div class=\"hint\">Click to clear filter</div></div>
-      <div class=\"icon\" style=\"color:var(--primary)\"><?= ICO_CANCEL ?></div>
+  <a href="/transfers.php?view=cancelled" style="text-decoration:none;color:inherit">
+    <div class="stat stat-disciplinary<?= $view==='cancelled'?' is-active':'' ?>">
+      <div><div class="label">Cancelled</div><div class="value"><?= number_format($transferStats['cancelled']) ?></div><div class="hint">Cancelled transfers</div></div>
+      <div class="icon" style="color:#7c3aed"><?= ICO_CANCEL ?></div>
+    </div>
+  </a>
+  <a href="/transfers.php?status=rejected" style="text-decoration:none;color:inherit">
+    <div class="stat stat-missing<?= $statusFilter==='rejected'?' is-active':'' ?>">
+      <div><div class="label">Rejected</div><div class="value"><?= number_format($transferStats['rejected']) ?></div><div class="hint">Requests declined</div></div>
+      <div class="icon" style="color:#ea580c"><?= ICO_REJECT ?></div>
+    </div>
+  </a>
+  <?php if ($view !== '' || $statusFilter !== ''): ?>
+  <a href="/transfers.php" style="text-decoration:none;color:inherit">
+    <div class="stat" style="border-color:var(--primary)">
+      <div><div class="label">Clear filter</div><div class="value" style="font-size:18px"><?= $view !== '' ? e(ucwords(str_replace('_',' ',$view))) : e(ucfirst($statusFilter)) ?></div><div class="hint">Show all transfer records</div></div>
+      <div class="icon" style="color:var(--primary)"><?= ICO_CANCEL ?></div>
     </div>
   </a>
   <?php else: ?>
-  <div class=\"stat\" style=\"border-color:var(--border)\">
-    <div><div class=\"label\">All records</div><div class=\"value\" style=\"font-size:20px\"><?= number_format(array_sum($transferStats)) ?></div><div class=\"hint\">Total transfer records in scope</div></div>
-    <div class=\"icon\" style=\"color:var(--muted)\"><?= ICO_EYE ?></div>
+  <div class="stat" style="border-color:var(--border)">
+    <div><div class="label">All records</div><div class="value" style="font-size:24px"><?= number_format(array_sum($transferStats)) ?></div><div class="hint">Total transfer records in scope</div></div>
+    <div class="icon" style="color:var(--muted)"><?= ICO_EYE ?></div>
   </div>
   <?php endif; ?>
 </div>
 
 <?php if ($employeeFilter > 0): ?>
-<div class=\"card\" style=\"border-left:4px solid var(--primary)\">
-  <div class=\"chr\">
+<div class="card" style="border-left:4px solid var(--primary)">
+  <div class="chr">
     <div>
-      <h3 style=\"margin:0 0 4px\">Movement History<?= $historyEmp ? ' — ' . e(personnel_label($historyEmp)) : '' ?></h3>
-      <div class=\"muted\" style=\"font-size:12px\">
+      <h3 style="margin:0 0 4px">Movement History<?= $historyEmp ? ' — ' . e(personnel_label($historyEmp)) : '' ?></h3>
+      <div class="muted" style="font-size:12px">
         <?= count($transfers) ?> recorded movement<?= count($transfers) === 1 ? '' : 's' ?>
         · transfers and attachments shown in date order
       </div>
     </div>
-    <a class=\"btn-icon bi-secondary bi-sm\" href=\"/transfers.php\" title=\"Clear history filter\"><?= ICO_CANCEL ?></a>
+    <a class="btn-icon bi-secondary bi-sm" href="/transfers.php" title="Clear history filter"><?= ICO_CANCEL ?></a>
   </div>
-  <?php if (!$transfers): ?><div class=\"muted\" style=\"padding:8px 0\">No movements recorded for this officer.</div><?php endif; ?>
+  <?php if (!$transfers): ?><div class="muted" style="padding:8px 0">No movements recorded for this officer.</div><?php endif; ?>
 </div>
 <?php endif; ?>
 <div class="card">
@@ -623,12 +635,12 @@ include __DIR__ . '/../includes/header.php';
       <tbody>
         <?php foreach ($transfers as $rowNo => $r):
           if ($r['transfer_scope']==='hierarchy') {
-            $from = trim(($r['from_region']??'').' â€º '.($r['from_division']??'').' â€º '.($r['from_station']??'').' â€º '.($r['from_post']??''),' â€º ');
-            $to   = trim(($r['to_region']??'').' â€º '.($r['to_division']??'').' â€º '.($r['to_station']??'').' â€º '.($r['to_post']??''),' â€º ');
+            $from = trim(($r['from_region']??'').'  '.($r['from_division']??'').'  '.($r['from_station']??'').' â€º '.($r['from_post']??''),' â€º ');
+            $to   = trim(($r['to_region']??'').'  '.($r['to_division']??'').'  '.($r['to_station']??'').' â€º '.($r['to_post']??''),' â€º ');
             $type = 'Geographic';
           } else {
-            $from = trim(($r['from_dir']??'â€”').' â€º '.($r['from_unit']??'â€”'),' â€º');
-            $to   = trim(($r['to_dir']??'â€”').' â€º '.($r['to_unit']??'â€”'),' â€º');
+            $from = trim(($r['from_dir']??' ').' '.($r['from_unit']??' '),' ');
+            $to   = trim(($r['to_dir']??' ').'  '.($r['to_unit']??' '),' ');
             $type = 'Directorate';
           }
         ?>
@@ -645,8 +657,8 @@ include __DIR__ . '/../includes/header.php';
           </td>
           <td style="font-size:12px;max-width:150px"><?= e($from) ?></td>
           <td style="font-size:12px;max-width:150px"><strong><?= e($to) ?></strong></td>
-          <td style="font-size:12px;max-width:140px"><?= e($r['reason']??'â€”') ?></td>
-          <td style="font-size:12px;max-width:160px"><?= e($r['responsibility']??'â€”') ?></td>
+          <td style="font-size:12px;max-width:140px"><?= e($r['reason']??' ') ?></td>
+          <td style="font-size:12px;max-width:160px"><?= e($r['responsibility']??' ') ?></td>
           <td style="white-space:nowrap;font-size:12px"><?= e(date('j M y', strtotime($r['effective_date']))) ?><br>
             <span class="muted" style="font-size:10px">req <?= e(date('j M y', strtotime($r['requested_at']))) ?></span></td>
           <td><?= transfer_status_badge($r['status']) ?>
@@ -721,7 +733,7 @@ include __DIR__ . '/../includes/header.php';
 
   function fill(sel, data, label){
     var el = document.getElementById(sel);
-    el.innerHTML = '<option value="">â€” select â€”</option>' + data.map(function(x){ return '<option value="'+x[0]+'">'+label(x)+'</option>'; }).join('');
+    el.innerHTML = '<option value=""> select </option>' + data.map(function(x){ return '<option value="'+x[0]+'">'+label(x)+'</option>'; }).join('');
   }
   function divsOfRegion(rid){ return divisions.filter(function(d){ return d[1]===rid; }); }
   function stationsOfDiv(did){ return stations.filter(function(s){ return s[1]===did; }); }
@@ -734,18 +746,18 @@ include __DIR__ . '/../includes/header.php';
 
   $region.addEventListener('change', function(){
     var rid = parseInt($region.value,10);
-    $division.innerHTML = '<option value="">â€” select â€”</option>';
-    $station.innerHTML = '<option value="">â€” select â€”</option>';
-    $post.innerHTML = '<option value="">â€” select â€”</option>';
+    $division.innerHTML = '<option value=""> select </option>';
+    $station.innerHTML = '<option value=""> select </option>';
+    $post.innerHTML = '<option value="">select </option>';
     divsOfRegion(rid).forEach(function(d){ $division.add(new Option(d[2], d[0])); });
   });
   $division.addEventListener('change', function(){
-    $station.innerHTML = '<option value="">â€” select â€”</option>';
-    $post.innerHTML = '<option value="">â€” select â€”</option>';
+    $station.innerHTML = '<option value=""> select </option>';
+    $post.innerHTML = '<option value=""> select </option>';
     stationsOfDiv(parseInt($division.value,10)).forEach(function(s){ $station.add(new Option(s[2], s[0])); });
   });
   $station.addEventListener('change', function(){
-    $post.innerHTML = '<option value="">â€” select â€”</option>';
+    $post.innerHTML = '<option value=""> select </option>';
     postsOfStation(parseInt($station.value,10)).forEach(function(p){ $post.add(new Option(p[2], p[0])); });
   });
 
